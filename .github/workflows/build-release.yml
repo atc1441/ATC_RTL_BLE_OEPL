@@ -191,7 +191,7 @@ jobs:
           gh release delete "$TAG" --yes --cleanup-tag || true
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
-            --title "Firmware $TAG (FIRMWARE_VERSION $FW_HEX)" \
+            --title "FW: $FW_HEX" \
             --notes-file release_notes.md \
             --latest \
             release/*.bin release/SHA256SUMS.txt

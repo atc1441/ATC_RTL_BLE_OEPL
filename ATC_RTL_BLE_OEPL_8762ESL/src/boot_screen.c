@@ -183,6 +183,10 @@ void boot_screen_draw(const uint8_t *ble_addr_6, uint16_t battery_mv)
 
     const char *ptrs[6] = { ln[0], ln[1], ln[2], ln[3], ln[4], ln[5] };
 
+    /* The tag's own screen replaces whatever image was on the panel, so the
+     * advertisement stops claiming one. This is how a restart becomes visible
+     * to a receiver that only scans. */
+    shown_image_clear();
     epd_board_init();
     epd_init();
     render_lines(ptrs, 6);
@@ -193,6 +197,10 @@ void boot_screen_draw(const uint8_t *ble_addr_6, uint16_t battery_mv)
 
 void boot_screen_show_error(const char * const *lines, uint8_t n_lines)
 {
+    /* The tag's own screen replaces whatever image was on the panel, so the
+     * advertisement stops claiming one. This is how a restart becomes visible
+     * to a receiver that only scans. */
+    shown_image_clear();
     epd_board_init();
     epd_init();
     render_lines(lines, (int)n_lines);

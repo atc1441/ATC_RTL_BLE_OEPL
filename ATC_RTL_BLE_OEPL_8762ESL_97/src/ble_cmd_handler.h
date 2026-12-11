@@ -33,6 +33,14 @@ extern "C" {
 #define BLE_CMD_SET_LED             21
 #define BLE_CMD_READ_DEBUG          22
 #define BLE_CMD_REBOOT              23
+/* Asks what is on the panel right now, answered with BLE_CMD_ACK_IMG_VER.
+ * Takes no payload.
+ *
+ * The advertisement carries only a CRC16 of this, because it has to stay
+ * short enough to be worth reading from a passive scan. Over a connection
+ * there is room for the whole thing, so a client that wants certainty rather
+ * than a 16 bit hint asks here. */
+#define BLE_CMD_GET_IMG_VER         35
 
 /* ---- BLE response / notification IDs (device → client) ----------------- */
 #define BLE_CMD_ACK_CMD             99
@@ -52,6 +60,20 @@ extern "C" {
 #define BLE_CMD_ACK_DYNAMIC_ERR     207
 #define BLE_CMD_ERR_FILE_TOO_BIG    208
 #define BLE_CMD_ACK_DEBUG_INFO_STATUS 209
+/* Answer to BLE_CMD_GET_IMG_VER, 11 bytes:
+ *
+ *   off  len  meaning
+ *     0    8  version of the image on the panel, the eight bytes as they are
+ *             stored in the slot header. All zero while the panel shows
+ *             something the tag drew itself, which is what it shows after a
+ *             restart.
+ *     8    2  CRC-16/CCITT-FALSE over those eight bytes, little end first -
+ *             the same value the advertisement carries, so a client can check
+ *             it against what it scanned. Computed over all eight bytes
+ *             whatever they are, so "nothing transferred on the panel" is the
+ *             CRC of eight zeroes, 0x313E.
+ *    10    1  image slot it came from, 0xFF when there is none */
+#define BLE_CMD_ACK_IMG_VER         215
 
 #define BLE_CMD_ERR                 0xffff
 

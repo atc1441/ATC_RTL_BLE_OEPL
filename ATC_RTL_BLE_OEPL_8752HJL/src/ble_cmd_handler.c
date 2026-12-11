@@ -177,6 +177,10 @@ static void recalcParts(void) {
 }
 
 bool processAvailDataInfoBLE(struct AvailDataInfo *avail) {
+    /* A BLE client has this tag on the line and has told it what it has, so
+     * whatever the advertisement was reporting has been acted on. */
+    wake_reason_served();
+
     /* Recompute slot count from actual EEPROM size and current img_each setting. */
     uint32_t each = img_each();
     imgSlots = (uint8_t)(OTA_EXT_START / each); /* cap: don't overlap OTA area */
@@ -528,6 +532,25 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload) {
         printf("CMD READ_DEBUG\n");
         ble_send_notify(BLE_CMD_ACK_DEBUG_INFO_STATUS, NULL, 0);
         break;
+
+    /* What the panel is showing, in full; the advertisement has room only for
+     * the CRC16 of it. Layout in ble_cmd_handler.h. */
+    case BLE_CMD_GET_IMG_VER: {
+        uint8_t d[11];
+        uint8_t has_img = 0;
+        memcpy(&d[0], shown_image_ver, 8);
+        d[8] = (uint8_t)(shown_image_crc & 0xFF);
+        d[9] = (uint8_t)(shown_image_crc >> 8);
+        for (uint8_t i = 0; i < 8; i++)
+            if (shown_image_ver[i]) has_img = 1;
+        /* The slot of the last transfer only says anything while a
+         * transferred image is the one on the panel. */
+        d[10] = has_img ? curImgSlot : 0xFF;
+        printf("CMD GET_IMG_VER crc=0x%04X slot=%u\n",
+               (unsigned)shown_image_crc, d[10]);
+        ble_send_notify(BLE_CMD_ACK_IMG_VER, d, sizeof(d));
+        break;
+    }
 
     case BLE_CMD_DEEPSLEEP:
         printf("CMD DEEPSLEEP\n");

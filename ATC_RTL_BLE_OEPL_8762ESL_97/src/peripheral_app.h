@@ -36,6 +36,19 @@ struct BleAdvDataStruct
     uint16_t battery_mv;
     int8_t temperature;
     uint8_t counter;
+    /* ---- appended fields ---------------------------------------------------
+     * These sit behind the layout that version 2 describes, and the version
+     * byte stays 2 on purpose. A receiver that only knows version 2 reads the
+     * 13 manufacturer bytes it knows and ignores whatever follows, while a
+     * receiver that knows these reads them because the manufacturer data is
+     * three bytes longer. Raising the version byte instead would make this
+     * tag disappear from every receiver that does not know the new number,
+     * because those stop at the version they do not recognise.
+     *
+     * CAPABILITY_ADV_EXTENDED in capabilities says these two fields are
+     * present, so a receiver does not have to infer it from the length. */
+    uint16_t img_crc;      /* CRC16 of the image version shown on the panel */
+    uint8_t wake_reason;   /* event counter : 4 | reason code : 4 */
 };
 #pragma pack(pop)
 
@@ -190,6 +203,46 @@ uint16_t get_capabilities(void);
  * @return   void
  */
 void set_adv_data(uint16_t battery_mv);
+
+/* ---- advertised wake-up reason -------------------------------------------
+ * One byte: the event counter in the top nibble, the reason in the bottom
+ * one. 0x00 means "nothing pending".
+ *
+ * Reason codes, as a receiver reads them:
+ *   0  nothing pending      4  button 1       8  (re)boot
+ *   1  boot                 5  button 2       9  network scan
+ *   2  GPIO                 6  button 3      10  watchdog reset
+ *   3  NFC                  7  failed firmware update
+ *
+ * This firmware reports a restart (code 8) and nothing else: it has no
+ * buttons and no NFC, and a restart is what a receiver needs to know about,
+ * because the tag draws its own status screen over whatever image was on the
+ * panel. Code 8 rather than code 1 is deliberate - a receiver treats 8 as a
+ * state worth acting on even for a tag it is seeing for the first time, which
+ * is exactly the situation after the receiver itself restarted.
+ *
+ * An advertisement cannot be answered, so the reason stays on the air until
+ * something has acted on it. Being served over BLE is that acknowledgement:
+ * the client had the tag on the line and told it what it has.
+ *
+ * The counter is what makes an event readable without a connection - a
+ * receiver keeps the last byte per tag and acts when it changes, so the same
+ * event is handled once however many advertisements carry it. It stays 0
+ * here: a restart clears it, and a restart is the only event this firmware
+ * reports. An event that happens while running would increment it. */
+uint8_t wake_reason_adv_byte(void);
+void wake_reason_served(void);
+
+/* Rebuilds the advertisement payload from the current state, reusing the last
+ * battery reading instead of measuring again.
+ *
+ * For everything that changes what the advertisement says between the
+ * periodic updates, which are minutes apart: the image on the panel and the
+ * wake-up reason. A receiver believes the image version a tag reports a few
+ * minutes after it sent one, so an advertisement that still described the
+ * previous picture would be read as "this tag is not showing its content"
+ * and the image would be sent again. */
+void adv_refresh(void);
 
 /* Generate tentative random BLE address and set advertising to random type.
  * Call from app_le_gap_init() before os_sched_start(). */

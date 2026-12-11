@@ -119,10 +119,20 @@ uint8_t device_name[OEPL_DEVICE_NAME_LEN] = "RTL_000000";
 #define CAPABILITY_HAS_NFC 0x40
 #define CAPABILITY_NFC_WAKE 0x80
 #define CAPABILITY_IS_BLE 0x0100
+/* This tag appends the shown image's CRC16 and a wake-up reason byte to its
+ * advertisement, and answers BLE_CMD_GET_IMG_VER over a connection.
+ *
+ * Above the byte the OEPL protocol itself uses, on purpose: a receiver keeps
+ * the advertisement's capabilities as "capabilities & 0xff", so everything
+ * from bit 8 up is dropped by every receiver in the field and nothing that
+ * reads the low byte changes behaviour. A receiver that looks at all 16 bits
+ * can test this one and know the extra fields are there. */
+#define CAPABILITY_ADV_EXTENDED 0x0200
 
 uint16_t get_capabilities(void)
 {
-    uint16_t temp_capa = CAPABILITY_IS_BLE | CAPABILITY_SUPPORTS_COMPRESSION;
+    uint16_t temp_capa = CAPABILITY_IS_BLE | CAPABILITY_SUPPORTS_COMPRESSION
+                         | CAPABILITY_ADV_EXTENDED;
     if (settings.led_pinout != NULL)
         temp_capa |= CAPABILITY_HAS_LED;
     if (settings.nfc_pinout != NULL)
@@ -135,8 +145,48 @@ bool app_send_custom_notification(uint8_t conn_id, uint8_t *p_data, uint16_t len
     return custom_service_send_notification(conn_id, custom_srv_id, p_data, len);
 }
 
+/* ---- advertised wake-up reason ------------------------------------------- */
+/* See the description of the byte in peripheral_app.h. */
+#define WAKE_ADV_NONE       0   /* nothing pending */
+#define WAKE_ADV_REBOOT     8   /* the tag started up */
+
+/* A fresh start is an event in itself, so this is the state after every
+ * reset: the C startup puts these back here, which is exactly right - the
+ * boot screen below has just replaced whatever was on the panel. Deep sleep
+ * (DLPS) is not a reset and keeps them, so waking up to advertise does not
+ * look like a restart. */
+static uint8_t wake_adv_code = WAKE_ADV_REBOOT;
+static uint8_t wake_adv_counter = 0;
+
+/* Last value that went into the advertisement, so the payload can be rebuilt
+ * from anywhere without measuring the battery again in the middle of a BLE
+ * exchange. */
+static uint16_t last_battery_mv = 0;
+
+uint8_t wake_reason_adv_byte(void)
+{
+    return (uint8_t)((wake_adv_counter << 4) | wake_adv_code);
+}
+
+void wake_reason_served(void)
+{
+    if (wake_adv_code == WAKE_ADV_NONE && wake_adv_counter == 0)
+        return;                     /* already saying exactly that */
+    wake_adv_code = WAKE_ADV_NONE;
+    wake_adv_counter = 0;
+    /* On the air at once rather than at the next periodic rebuild, which is
+     * minutes away. */
+    adv_refresh();
+}
+
+void adv_refresh(void)
+{
+    set_adv_data(last_battery_mv);
+}
+
 void set_adv_data(uint16_t battery_mv)
 {
+    last_battery_mv = battery_mv;
     ble_adv_data.len_cap = 2;
     ble_adv_data.type_cap = 1;
     ble_adv_data.capabilities_cap = 5;
@@ -151,6 +201,10 @@ void set_adv_data(uint16_t battery_mv)
     ble_adv_data.battery_mv = battery_mv;
     ble_adv_data.temperature = temperature_measure_celsius();
     ble_adv_data.counter++;
+    /* What the panel is showing and why the tag last started, see drawing.h
+     * and the wake-up reason byte in peripheral_app.h. */
+    ble_adv_data.img_crc = shown_image_crc;
+    ble_adv_data.wake_reason = wake_reason_adv_byte();
 
     /* 2. Set Advertising Data: Flags + Local Name Complete
      * Use g_ble_rand_addr (our persistent random address) for the device name. */

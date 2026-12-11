@@ -16,6 +16,36 @@ Custom E-Paper firmware for Realtek RTL8762ESL and RTL8752HJL microcontrollers. 
 - **OTA Updates:** Support for Over-the-Air firmware updates via BLE.
 - **Ultra-Low Power:** Optimized for minimal power consumption using the Deep Sleep mode (DLPS) of the Realtek chips.
 - **Battery Monitoring:** Integrated measurement and transmission of battery voltage to the Access Point.
+- **Reports what the panel shows:** the advertisement carries a CRC of the image version that is on the display plus a wake-up reason, so an AP notices a restart or a picture that came from somewhere else and sends its content again (see below).
+
+### What the tag reports over BLE
+The advertisement is the OEPL manufacturer block (company id `0x1337`, version
+byte `2`), with two fields appended behind the version 2 layout:
+
+| off | len | field |
+|---|---|---|
+| 0 | 2 | company id `0x1337` |
+| 2 | 1 | advertisement version, `2` |
+| 3 | 2 | OEPL hardware type |
+| 5 | 2 | firmware version (`FIRMWARE_VERSION`) |
+| 7 | 2 | capabilities, `CAPABILITY_ADV_EXTENDED` (`0x0200`) says the last 3 bytes are present |
+| 9 | 2 | battery, mV |
+| 11 | 1 | temperature, °C |
+| 12 | 1 | advertisement counter |
+| 13 | 2 | **image CRC**: CRC-16/CCITT-FALSE over the 8 version bytes of the image on the panel, `0x313E` (the CRC of eight zeroes) while the tag shows its own status screen |
+| 15 | 1 | **wake-up reason**: event counter in the high nibble, reason in the low one; `0x08` after a restart, `0x00` once a client has served the tag |
+
+The version byte stays `2` on purpose: a receiver that only knows version 2
+reads its own 13 bytes and ignores the rest, while a receiver that knows these
+fields reads them because the manufacturer data is 3 bytes longer. Raising the
+version would make the tag disappear from every receiver that does not know
+the new number.
+
+The full 8-byte image version does not fit in an advertisement. It can be read
+over a connection with the BLE command `35` (`BLE_CMD_GET_IMG_VER`, no
+payload), answered with `215` (`BLE_CMD_ACK_IMG_VER`): 8 bytes image version,
+2 bytes of the same CRC, 1 byte image slot (`0xFF` when the panel shows no
+transferred image).
 
 ## Supported & Tested Models
 Every supported hardware type gets its own firmware binary. The file name contains

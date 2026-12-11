@@ -157,6 +157,45 @@ static void draw_rows_deinterleave(uint32_t data_base, uint32_t n_rows,
 
 /* ---- Main draw entry point ---------------------------------------------- */
 
+/* ---- what the panel is showing, see drawing.h --------------------------- */
+uint8_t shown_image_ver[8] = {0};
+/* Starts at the value that means "nothing transferred on the panel", which is
+ * what a tag that has just started up is showing: its own status screen. A
+ * plain 0 here would be a value this code never produces and so one a
+ * receiver should never have to interpret. */
+uint16_t shown_image_crc = IMG_CRC_NO_IMAGE;
+
+/* CRC-16/CCITT-FALSE: start 0xFFFF, polynomial 0x1021, no reflection and no
+ * final xor. Both ends of the air interface run exactly this. */
+static uint16_t crc16_ccitt(const uint8_t *p, uint8_t len)
+{
+    uint16_t crc = 0xFFFF;
+    while (len--)
+    {
+        crc ^= (uint16_t)(*p++) << 8;
+        for (uint8_t b = 0; b < 8; b++)
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021)
+                                 : (uint16_t)(crc << 1);
+    }
+    return crc;
+}
+
+void shown_image_set(const uint8_t *ver8)
+{
+    memcpy(shown_image_ver, ver8, 8);
+    shown_image_crc = crc16_ccitt(shown_image_ver, 8);
+    /* Straight into the advertisement. The periodic rebuild is minutes away,
+     * and a receiver that reads a stale version concludes the panel is not
+     * showing its content and sends the image again. */
+    adv_refresh();
+}
+
+void shown_image_clear(void)
+{
+    static const uint8_t none[8] = {0};
+    shown_image_set(none);
+}
+
 void drawImageAtAddress(uint32_t addr, uint8_t lut)
 {
     (void)lut;
@@ -233,6 +272,10 @@ void drawImageAtAddress(uint32_t addr, uint8_t lut)
 
     /* Flash not needed during the ~25 s EPD refresh — sleep it now. */
     eepromPowerDown();
+
+    /* The image is in the panel's RAM and the refresh is about to start, so
+     * this is what the glass is going to show. */
+    shown_image_set(eih.version);
 
     /* Trigger refresh — set flag BEFORE epd_cmd so DLPS callbacks see it. */
     g_epd_refreshing = true;
