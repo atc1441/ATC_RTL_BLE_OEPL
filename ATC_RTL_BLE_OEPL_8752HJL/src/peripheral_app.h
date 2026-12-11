@@ -151,7 +151,9 @@ typedef struct
 /*============================================================================*
  *                              Constants
  *============================================================================*/
-#define FIRMWARE_VERSION 0x0049
+/* One shared version for the whole repository, see
+ * common/firmware_version.h (also used as the release tag) */
+#include "firmware_version.h"
 #define OEPL_DEVICE_NAME_LEN 11 // "RTL_" + 6 hex chars + null
 
 /*============================================================================*

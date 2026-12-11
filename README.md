@@ -29,14 +29,38 @@ OpenEPaperLink AP cannot handle longer firmware file names.
 | `ATC_OEPL_BLE_8752_HINK28.bin` | RTL8752HJL | BLE | **HINK-E0276A01 / EL028R8B4C** 2.8" BWRY, 128x296 | `0x6E` | `make PANEL=HINK` |
 | `ATC_OEPL_BLE_8762_EL058.bin` | RTL8762ESL | BLE | **EL058R2CRN** 5.85" BWR, 272x792 | `0x41` | `make` |
 | `ATC_OEPL_BLE_8762_EL097.bin` | RTL8762ESL | BLE | **EL097R2CRN** 9.7" BWR, 960x672 | `0x2E` | `make` |
-| `ATC_OEPL_ZB_8752_ELM35.bin` | RTL8752HJL | 802.15.4 | **ELM35R2C4P** 3.5" BWRY, 224x480 | `0x53` | `make` |
+| `ATC_OEPL_ZB_8752_ELM35.bin` ⚠️ | RTL8752HJL | 802.15.4 | **ELM35R2C4P** 3.5" BWRY, 224x480 | `0x53` | `make` |
+
+⚠️ **Only** `ATC_OEPL_ZB_8752_ELM35.bin`, the 802.15.4 (`ZB`) variant, has a known
+stability bug and stops working after a few hours, see
+[Known issue](#zb-known-issue). **All BLE firmware files above are not affected
+and work fine.**
 
 ## Prebuilt Firmware
-Every push to `main` builds all of the firmware files above and publishes them,
-with a version number, under
-[Releases](https://github.com/atc1441/ATC_RTL_BLE_OEPL/releases) (see
+Every push to `main` builds all of the firmware files above and publishes them
+under [Releases](https://github.com/atc1441/ATC_RTL_BLE_OEPL/releases) (see
 `.github/workflows/build-release.yml`). Just download the `.bin` of your tag type
 there, no toolchain needed.
+
+### Firmware version
+All projects share **one** version, defined in
+[`common/firmware_version.h`](common/firmware_version.h):
+
+```c
+#define FIRMWARE_VERSION 0x0050
+```
+
+This single value is
+
+- reported to the OpenEPaperLink AP (BLE advertisement / 802.15.4 TagInfo),
+- shown on the boot/status screen of the tag as `FW: v0050`,
+- the GitHub release tag: `FIRMWARE_VERSION 0x0050` is published as release
+  **`v0050`**.
+
+So the version of a release is exactly the version the tag reports to the AP.
+Bump that one define to make a new version, the CI build fails if a project
+starts defining its own `FIRMWARE_VERSION` again. Pushing without bumping it
+replaces the release of the current version instead of adding a new one.
 
 ## Project Structure
 The repository contains separate projects for the supported chip and hardware variants:
@@ -49,11 +73,48 @@ The repository contains separate projects for the supported chip and hardware va
 - `ATC_RTL_BLE_OEPL_8752HJL/`: BLE firmware for the RTL8752HJL chip.
 - `ATC_RTL_BLE_OEPL_8762ESL/`: BLE firmware for the RTL8762ESL chip.
 - `ATC_RTL_BLE_OEPL_8762ESL_97/`: BLE firmware for the EL097R2CRN 9.7" BWR tag based on RTL8762ESL.
-- `ATC_RTL_ZB_OEPL_8752HJL/`: OEPL(802.15.4) firmware for the RTL8752HJL chip (see below). PLEASE NOTE: This firmware has a breaking bug and hangs after a few hours of working fine, its something with the radio not recovering after sleep
+- `common/`: shared across all projects, currently the firmware version (see above).
+- `ATC_RTL_ZB_OEPL_8752HJL/`: OEPL(802.15.4) firmware for the RTL8752HJL chip (see below). ⚠️ **Experimental, this project alone has a known stability bug** - it stops working after a few hours, see [Known issue](#zb-known-issue). The three BLE projects above are not affected.
 
 ### ATC_RTL_ZB_OEPL_8752HJL - 802.15.4 Variant
 
 This firmware implements the OpenEPaperLink protocol over **IEEE 802.15.4** instead of BLE, targeting the **RTL8752HJL** chip. Although the project is named with a "ZB" (Zigbee) prefix - reflecting the 802.15.4 radio layer used by the chip's SDK - it does **not** run standard Zigbee. It uses the **custom OEPL 802.15.4 protocol**, which is incompatible with regular Zigbee coordinators.
+
+<a id="zb-known-issue"></a>
+
+#### Known issue: the 802.15.4 firmware stops working after a few hours
+
+> [!WARNING]
+> **This affects only the 802.15.4 / `ZB` firmware of this chapter
+> (`ATC_RTL_ZB_OEPL_8752HJL` / `ATC_OEPL_ZB_8752_ELM35.bin`).**
+> The BLE firmware (`ATC_RTL_BLE_OEPL_8752HJL`, `ATC_RTL_BLE_OEPL_8762ESL`,
+> `ATC_RTL_BLE_OEPL_8762ESL_97`) works fine and is **not** affected by any of
+> the following.
+>
+> **The 802.15.4 firmware is experimental, do not use it for a tag you depend on.**
+>
+> It works fine after flashing, receives images and sleeps as expected,
+> but after a few hours of normal operation the 802.15.4 radio does not come back
+> up after a sleep cycle: the PHY grant never arrives (`mac_GrantPHYStatus()`
+> keeps failing), the tag stops talking to the AP and stops updating its display.
+>
+> What is already in the firmware to limit the damage, and still is not enough:
+>
+> - a 30 second AON watchdog, paused while the chip is in DLPS
+>   (`AON_WDG_Config(1, 30000, 1, 1)` in `ATC_RTL_ZB_OEPL_8752HJL/src/main.c`),
+> - a self reboot when the radio does not come up, which carries the current
+>   channel through the reset reason, so the tag can rejoin the AP without a
+>   visible display refresh (`0xE0 | chIdx` in `show_phy_error_and_reset()`,
+>   `ATC_RTL_ZB_OEPL_8752HJL/src/zigbee.c`).
+>
+> The tag can recover from single occurrences this way, but it still ends up dead
+> after a few hours, so the root cause is not fixed. It is most likely a
+> radio/power management (DLPS) interaction in the Realtek 802.15.4 stack that is
+> not understood yet.
+>
+> **If you want a tag that keeps running, flash the BLE firmware of the same
+> chip instead, that one is stable.** Help with debugging the 802.15.4 radio
+> wakeup is very welcome.
 
 
 ## Prerequisites

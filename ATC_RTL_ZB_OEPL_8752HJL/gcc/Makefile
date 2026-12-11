@@ -141,6 +141,7 @@ C_INCLUDES =  \
 -I$(SDK)/inc/platform \
 -I../src \
 -I../config \
+-I../../common \
 -I$(SDK)/subsys/mac_driver \
 -I$(SDK)/subsys/mac_driver/portable/bee3plus \
 -I$(SDK)/subsys/zb-mac-test/test/rtk_mac \

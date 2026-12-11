@@ -28,7 +28,9 @@
 #define FLASH_SELFTEST_EN 0
 
 #define HW_TYPE 0x53
-#define FIRMWARE_VERSION 0x0034
+/* One shared version for the whole repository, see
+ * common/firmware_version.h (also used as the release tag) */
+#include "firmware_version.h"
 
 #define DEBUG_BUILD 0
 

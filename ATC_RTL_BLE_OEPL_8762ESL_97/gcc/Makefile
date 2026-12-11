@@ -146,6 +146,7 @@ C_INCLUDES =  \
 -I$(SDK)/inc/platform \
 -I../src \
 -I../config \
+-I../../common \
 # C Includes END
 
 # C Pre Includes
