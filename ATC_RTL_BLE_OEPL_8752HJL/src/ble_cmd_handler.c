@@ -507,10 +507,10 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload) {
     case BLE_CMD_REBOOT:
         printf("CMD REBOOT\n");
         ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
-        /* Let the notification go out before the link is dropped. */
-        platform_delay_ms(50);
-        /* Closes the connection properly first and resets once it is down,
-         * see reboot_request() in peripheral_app.c. */
+        /* Waits for the ACK above to actually go out, then closes the
+         * connection, then resets - see reboot_request() in
+         * peripheral_app.c. Returns right away, all of that is driven by
+         * stack events. */
         reboot_request();
         break;
 
