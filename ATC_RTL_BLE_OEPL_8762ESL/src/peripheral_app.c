@@ -85,33 +85,38 @@ T_GAP_DEV_STATE gap_dev_state = {0, 0, 0, 0};                  /**< GAP device s
 T_GAP_CONN_STATE gap_conn_state = GAP_CONN_STATE_DISCONNECTED; /**< GAP connection state */
 
 /* ---- reboot ---------------------------------------------------------------
- * A reboot over BLE has to leave the client with a complete answer, so it
- * runs in three steps instead of just resetting the chip.
+ * A reboot over BLE has to leave the client with a complete answer, and the
+ * order of that matters more than the speed:
  *
  *   1. the command handler queues the ACK and asks for a reboot,
- *   2. the stack reports the ACK as sent (PROFILE_EVT_SEND_DATA_COMPLETE in
- *      app_profile_callback) - only then is the link dropped,
- *   3. the link is really down (GAP_CONN_STATE_DISCONNECTED in
- *      app_handle_conn_state_evt) - only then does the chip reset.
+ *   2. the stack reports the ACK as sent,
+ *   3. the tag waits for the client to hang up,
+ *   4. the link is down - only now does the chip reset.
  *
- * Both waits are events, not delays. A fixed wait was what this did first and
- * it does not work: how long the ACK needs is the connection interval, which
- * the central chooses and which can be seconds. Too short and the client
- * never sees its ACK; long enough for the worst case and every reboot would
- * sit there waiting for nothing.
+ * Step 3 is the one that is easy to get wrong, and hanging up here instead of
+ * waiting is what made a reboot repeat for ever. A client reads its
+ * notifications in a loop of its own, and a disconnect that arrives first
+ * ends the session with the answer still unread: its reboot command never
+ * completed, so it sent it again on the next connection, and again. Waiting
+ * for the client to close the session is also the only acknowledgement it
+ * gets that the command was carried out.
  *
- * Resetting with the link still up is just as visible to the other side: the
- * central keeps the connection open until its supervision timeout runs out
+ * Resetting with the link still up looks the same from the other side: the
+ * client keeps the connection open until its supervision timeout runs out
  * and then reports a link loss, which is not what happened.
  *
- * REBOOT_TIMEOUT_MS gives each of the two waits its own limit, because
- * neither event is guaranteed: a central can vanish mid-connection. A tag
- * that has been told to restart has to come back up either way. */
-#define REBOOT_TIMEOUT_MS 3000
+ * Every step waits for an event and has a timeout beside it, because none of
+ * the events is guaranteed: an ACK can fail to go out, a client can stop
+ * reading, a central can vanish mid-connection. A tag that has been told to
+ * restart has to come back up either way. */
+#define REBOOT_ACK_TIMEOUT_MS  3000  /* for the ACK to leave the tag */
+#define REBOOT_PEER_TIMEOUT_MS 2000  /* for the client to hang up */
+#define REBOOT_LINK_TIMEOUT_MS 2000  /* for the link to be down */
 
 #define REBOOT_IDLE      0
 #define REBOOT_WAIT_ACK  1  /* ACK queued, waiting for it to go out */
-#define REBOOT_WAIT_LINK 2  /* hung up, waiting for the link to be down */
+#define REBOOT_WAIT_PEER 2  /* ACK is out, waiting for the client to hang up */
+#define REBOOT_WAIT_LINK 3  /* hung up here, waiting for the link to be down */
 
 static uint8_t reboot_state = REBOOT_IDLE;
 static void *reboot_timer = NULL;
@@ -124,13 +129,12 @@ static void reboot_now(void)
     WDG_SystemReset(RESET_ALL, UPPER_CMD_RESET);
 }
 
-/* Step 2 -> 3: the client has its ACK, so let the link go. */
-static void reboot_disconnect(void)
+/* Last resort: the client is not letting go, so end the link from here. The
+ * reset follows from app_handle_conn_state_evt(). */
+static void reboot_hang_up(void)
 {
     reboot_state = REBOOT_WAIT_LINK;
-    os_timer_start(&reboot_timer);   /* re-armed for the second wait */
-    /* conn_id 0: this firmware serves one connection, the same id the
-     * notifications go out on. */
+    os_timer_restart(&reboot_timer, REBOOT_LINK_TIMEOUT_MS);
     if (le_disconnect(0) != GAP_CAUSE_SUCCESS)
     {
         printf("REBOOT: no disconnect possible, resetting anyway\n");
@@ -138,30 +142,43 @@ static void reboot_disconnect(void)
     }
     else
     {
-        printf("REBOOT: ACK is out, disconnecting\n");
+        printf("REBOOT: hanging up\n");
     }
 }
 
 static void reboot_timer_cb(void *arg)
 {
     (void)arg;
-    if (reboot_state == REBOOT_WAIT_ACK)
+    switch (reboot_state)
     {
-        /* The ACK did not make it out in time. Still hang up properly - the
-         * client loses the ACK, not the connection. */
+    case REBOOT_WAIT_ACK:
+        /* The ACK did not make it out, so there is nothing for the client to
+         * read and no point waiting for it to hang up. */
         printf("REBOOT: ACK not sent in time\n");
-        reboot_disconnect();
-        return;
+        reboot_hang_up();
+        break;
+
+    case REBOOT_WAIT_PEER:
+        /* The client has its ACK but is keeping the connection. */
+        printf("REBOOT: client did not hang up\n");
+        reboot_hang_up();
+        break;
+
+    default:
+        printf("REBOOT: link did not go down, resetting anyway\n");
+        reboot_now();
+        break;
     }
-    printf("REBOOT: link did not go down, resetting anyway\n");
-    reboot_now();
 }
 
 /* Called for every notification the stack has finished sending. */
 static void reboot_notify_sent(void)
 {
-    if (reboot_state == REBOOT_WAIT_ACK)
-        reboot_disconnect();
+    if (reboot_state != REBOOT_WAIT_ACK)
+        return;
+    printf("REBOOT: ACK is out, waiting for the client to hang up\n");
+    reboot_state = REBOOT_WAIT_PEER;
+    os_timer_restart(&reboot_timer, REBOOT_PEER_TIMEOUT_MS);
 }
 
 void reboot_request(void)
@@ -172,10 +189,10 @@ void reboot_request(void)
         return;
     }
     if (reboot_timer == NULL)
-        os_timer_create(&reboot_timer, "reboot", 0, REBOOT_TIMEOUT_MS, false,
+        os_timer_create(&reboot_timer, "reboot", 0, REBOOT_ACK_TIMEOUT_MS, false,
                         reboot_timer_cb);
     reboot_state = REBOOT_WAIT_ACK;
-    os_timer_start(&reboot_timer);
+    os_timer_restart(&reboot_timer, REBOOT_ACK_TIMEOUT_MS);
     printf("REBOOT: waiting for the ACK to go out\n");
 }
 /* -------------------------------------------------------------------------- */
@@ -504,9 +521,9 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
             APP_PRINT_ERROR1("app_handle_conn_state_evt: connection lost cause 0x%x", disc_cause);
         }
 
-        /* Step 3 of a reboot over BLE: the central has been let go properly,
-         * so now is the moment. Does not return. Any state but idle counts -
-         * if the central hung up first, there is nothing left to wait for. */
+        /* Last step of a reboot over BLE: the link is down, either because
+         * the client hung up after reading its ACK - the normal case - or
+         * because reboot_hang_up() ended it here. Does not return. */
         if (reboot_state != REBOOT_IDLE)
             reboot_now();
 
