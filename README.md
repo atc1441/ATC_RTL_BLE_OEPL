@@ -20,7 +20,7 @@ The following models are currently supported and have been verified:
 - **ELM35R2C4P:** 3.5" BWRY (Black/White/Red/Yellow), 224x480 pixels, based on **RTL8752HJL** (default `make` target / OEPL type `0x53`).
 - **FPC-7909 / ELM75R8B4C:** 7.5" BWRY, 800x480 pixels, based on **RTL8752HJL** (`make PANEL=FPC7909`, OEPL type `0x4C`).
 - **HINK-E0276A01 / EL028R8B4C:** 2.8" BWRY, 128x296 pixels, based on **RTL8752HJL** (`make PANEL=HINK`, OEPL type `0x6E`).
-- **ELO58R2CRN:** 5.85" BWR (Black/White/Red), 272x792 pixels, based on **RTL8762ESL**.
+- **EL058R2CRN:** 5.85" BWR (Black/White/Red), 272x792 pixels, based on **RTL8762ESL**.
 - **EL097R2CRN:** 9.7" BWR (Black/White/Red), 960x672 pixels, based on **RTL8762ESL**.
 
 ## Project Structure
