@@ -244,6 +244,12 @@ void wake_reason_served(void);
  * and the image would be sent again. */
 void adv_refresh(void);
 
+/* Restarts the tag. An open connection is closed first, so the central sees
+ * a disconnect instead of waiting out its supervision timeout and reporting
+ * a link loss; the reset follows once the link is down. Returns in that case,
+ * and does not return when there is no connection to close. */
+void reboot_request(void);
+
 /* Generate tentative random BLE address and set advertising to random type.
  * Call from app_le_gap_init() before os_sched_start(). */
 void ble_addr_early_init(void);

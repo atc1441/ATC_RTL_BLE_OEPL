@@ -23,6 +23,7 @@
 #include "battery.h"
 #include "drawing.h"
 #include "boot_screen.h"
+#include "rtl876x_wdg.h"
 #include "custom_service.h"
 #include "ble_cmd_handler.h"
 #include "ota.h"
@@ -86,6 +87,56 @@ T_SERVER_ID custom_srv_id;
 
 T_GAP_DEV_STATE gap_dev_state = {0, 0, 0, 0};                  /**< GAP device state */
 T_GAP_CONN_STATE gap_conn_state = GAP_CONN_STATE_DISCONNECTED; /**< GAP connection state */
+
+/* ---- reboot ---------------------------------------------------------------
+ * Resetting the chip while a link is up tells the central nothing: it holds
+ * the connection open until its supervision timeout expires and then reports
+ * a link loss, which is not what happened. So hang up first and reset once
+ * the link is really down - the disconnect arrives as
+ * GAP_CONN_STATE_DISCONNECTED in app_handle_conn_state_evt() below.
+ *
+ * The timer is the fallback for a disconnect that never completes: the tag
+ * has been asked to restart and has to come back up either way. */
+static uint8_t reboot_pending = 0;
+static void *reboot_timer = NULL;
+
+static void reboot_now(void)
+{
+    printf("REBOOT: resetting\n");
+    /* Clean and immediate restart, the same call the MAC change and the
+     * firmware update use. Does not return. */
+    WDG_SystemReset(RESET_ALL, UPPER_CMD_RESET);
+}
+
+static void reboot_timer_cb(void *arg)
+{
+    (void)arg;
+    printf("REBOOT: disconnect did not finish, resetting anyway\n");
+    reboot_now();
+}
+
+void reboot_request(void)
+{
+    if (gap_conn_state != GAP_CONN_STATE_CONNECTED)
+    {
+        reboot_now();
+        return;
+    }
+    reboot_pending = 1;
+    /* conn_id 0: this firmware serves one connection, the same id the
+     * notifications go out on. */
+    if (le_disconnect(0) != GAP_CAUSE_SUCCESS)
+    {
+        printf("REBOOT: no disconnect possible, resetting anyway\n");
+        reboot_now();
+        return;
+    }
+    printf("REBOOT: disconnecting first\n");
+    if (reboot_timer == NULL)
+        os_timer_create(&reboot_timer, "reboot", 0, 3000, false, reboot_timer_cb);
+    os_timer_start(&reboot_timer);
+}
+/* -------------------------------------------------------------------------- */
 
 struct BleAdvDataStruct ble_adv_data;
 settings_struct settings = {
@@ -405,6 +456,11 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
         {
             APP_PRINT_ERROR1("app_handle_conn_state_evt: connection lost cause 0x%x", disc_cause);
         }
+
+        /* A reboot was asked for over BLE and the central has been let go
+         * properly, so now is the moment. Does not return. */
+        if (reboot_pending)
+            reboot_now();
 
         le_adv_start();
     }

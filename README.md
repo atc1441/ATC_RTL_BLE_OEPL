@@ -77,15 +77,15 @@ All projects share **one** version, defined in
 [`common/firmware_version.h`](common/firmware_version.h):
 
 ```c
-#define FIRMWARE_VERSION 0x0052
+#define FIRMWARE_VERSION 0x0053
 ```
 
 This single value is
 
 - reported to the OpenEPaperLink AP (BLE advertisement / 802.15.4 TagInfo),
-- shown on the boot/status screen of the tag as `FW: v0052`,
-- the GitHub release tag: `FIRMWARE_VERSION 0x0052` is published as release
-  **`v0052`**.
+- shown on the boot/status screen of the tag as `FW: v0053`,
+- the GitHub release tag: `FIRMWARE_VERSION 0x0053` is published as release
+  **`v0053`**.
 
 So the version of a release is exactly the version the tag reports to the AP.
 Bump that one define to make a new version, the CI build fails if a project

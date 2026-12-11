@@ -564,9 +564,11 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload)
     case BLE_CMD_REBOOT:
         printf("CMD REBOOT\n");
         ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
+        /* Let the notification go out before the link is dropped. */
         platform_delay_ms(50);
-        // Reboot the chip using WDG_SystemReset for a clean and immediate restart
-        WDG_SystemReset(RESET_ALL, UPPER_CMD_RESET);
+        /* Closes the connection properly first and resets once it is down,
+         * see reboot_request() in peripheral_app.c. */
+        reboot_request();
         break;
 
     case BLE_CMD_SET_DYNAMIC_TYPE_READ:
