@@ -1,6 +1,8 @@
 
 # ATC_RTL_BLE_OEPL
 
+[![Build firmware](https://github.com/atc1441/ATC_RTL_BLE_OEPL/actions/workflows/build-release.yml/badge.svg)](https://github.com/atc1441/ATC_RTL_BLE_OEPL/actions/workflows/build-release.yml)
+
 <p align="center">
   <img src="Overview.jpg" width="600">
 </p>
@@ -16,12 +18,25 @@ Custom E-Paper firmware for Realtek RTL8762ESL and RTL8752HJL microcontrollers. 
 - **Battery Monitoring:** Integrated measurement and transmission of battery voltage to the Access Point.
 
 ## Supported & Tested Models
-The following models are currently supported and have been verified:
-- **ELM35R2C4P:** 3.5" BWRY (Black/White/Red/Yellow), 224x480 pixels, based on **RTL8752HJL** (default `make` target / OEPL type `0x53`).
-- **FPC-7909 / ELM75R8B4C:** 7.5" BWRY, 800x480 pixels, based on **RTL8752HJL** (`make PANEL=FPC7909`, OEPL type `0x4C`).
-- **HINK-E0276A01 / EL028R8B4C:** 2.8" BWRY, 128x296 pixels, based on **RTL8752HJL** (`make PANEL=HINK`, OEPL type `0x6E`).
-- **EL058R2CRN:** 5.85" BWR (Black/White/Red), 272x792 pixels, based on **RTL8762ESL**.
-- **EL097R2CRN:** 9.7" BWR (Black/White/Red), 960x672 pixels, based on **RTL8762ESL**.
+Every supported hardware type gets its own firmware binary. The file name contains
+the panel/tag type and is intentionally kept below 32 characters, because the
+OpenEPaperLink AP cannot handle longer firmware file names.
+
+| Firmware file | Chip | Radio | Panel / tag | OEPL type | Build |
+|---|---|---|---|---|---|
+| `ATC_OEPL_BLE_8752_ELM35.bin` | RTL8752HJL | BLE | **ELM35R2C4P** 3.5" BWRY, 224x480 | `0x53` | `make PANEL=ELM35` |
+| `ATC_OEPL_BLE_8752_FPC7909.bin` | RTL8752HJL | BLE | **FPC-7909 / ELM75R8B4C** 7.5" BWRY, 800x480 | `0x4C` | `make PANEL=FPC7909` |
+| `ATC_OEPL_BLE_8752_HINK28.bin` | RTL8752HJL | BLE | **HINK-E0276A01 / EL028R8B4C** 2.8" BWRY, 128x296 | `0x6E` | `make PANEL=HINK` |
+| `ATC_OEPL_BLE_8762_EL058.bin` | RTL8762ESL | BLE | **EL058R2CRN** 5.85" BWR, 272x792 | `0x41` | `make` |
+| `ATC_OEPL_BLE_8762_EL097.bin` | RTL8762ESL | BLE | **EL097R2CRN** 9.7" BWR, 960x672 | `0x2E` | `make` |
+| `ATC_OEPL_ZB_8752_ELM35.bin` | RTL8752HJL | 802.15.4 | **ELM35R2C4P** 3.5" BWRY, 224x480 | `0x53` | `make` |
+
+## Prebuilt Firmware
+Every push to `main` builds all of the firmware files above and publishes them,
+with a version number, under
+[Releases](https://github.com/atc1441/ATC_RTL_BLE_OEPL/releases) (see
+`.github/workflows/build-release.yml`). Just download the `.bin` of your tag type
+there, no toolchain needed.
 
 ## Project Structure
 The repository contains separate projects for the supported chip and hardware variants:
@@ -66,13 +81,25 @@ Before you start, ensure the following tools are installed:
    ```bash
    make
    ```
-   For **RTL8752HJL BLE**, the default panel is ELM35R2C4P. Optional panels:
+   For **RTL8752HJL BLE** a plain `make` builds a separate binary for every
+   supported panel. A single panel can be built with:
    ```bash
-   make PANEL=ELM35     # default — upstream ELM35R2C4P
+   make PANEL=ELM35     # ELM35R2C4P 3.5" (upstream default)
    make PANEL=FPC7909   # Solum 7.5" FPC-7909
    make PANEL=HINK      # Solum 2.8" HINK-E0276A01
    ```
-   The finished binary files will be located in the `bin/` subfolder.
+   `make names` lists the resulting file names, `make clean` removes all build
+   output. The panel is a compile time option (`src/panel_config.h`), each panel
+   therefore uses its own object directory `build/<PANEL>/`.
+
+   The finished binary files will be located in the `bin/` subfolder, one `.bin`
+   per hardware type (see the table above).
+
+   The build appends the Realtek MP header with `prepend_header.exe`. On
+   Linux/macOS this Windows tool can be run through wine:
+   ```bash
+   make PREPEND="wine prepend_header.exe"
+   ```
 
 ## Flashing
 Flashing is done serially via a USB-to-UART adapter.
@@ -105,6 +132,9 @@ The `Makefile` contains predefined commands for flashing. You can specify the CO
   ```bash
   make flash-pt COM_PORT=COM3
   ```
+
+*The flash targets of the RTL8752HJL BLE project build and flash one panel, add
+`PANEL=` to select it, for example `make flash-pt PANEL=FPC7909 COM_PORT=COM3`.*
 
 *Note: The `-pt` (passthrough) suffix opens a terminal for serial logs after flashing. Exit this with `Ctrl+C`.*
 

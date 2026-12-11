@@ -1,7 +1,12 @@
 ######################################
 # target
 ######################################
-TARGET = ATC_RTL_BLE_OEPL_8762_97
+# Firmware file name. One binary per hardware type, the name carries the
+# panel/tag type.
+#
+# IMPORTANT: the OpenEPaperLink AP can only handle firmware file names with
+# less than 32 characters, so keep this short.
+TARGET = ATC_OEPL_BLE_8762_EL097
 
 ######################################
 # building variables
@@ -31,7 +36,12 @@ TOOL         = $(BASE_8762)/tool
 LOADER       = $(BASE_8762)/gcc/rtl8762_loader.py
 FW_B         = $(BASE_8762)/gcc/RTL8762E_FW_B.bin
 SYSTEM_BLOB  = $(BASE_8762)/gcc/data_0x801000.bin
-PREPEND_TOOL = $(BASE_8762)/gcc/prepend_header.exe
+
+# Realtek MP header tool (Windows binary).
+# On Linux/macOS run it through wine:
+#   make PREPEND="wine ../../ATC_RTL_BLE_OEPL_8762ESL/gcc/prepend_header.exe"
+PREPEND ?= $(BASE_8762)/gcc/prepend_header.exe
+PREPEND_IC = 12
 
 ######################################
 # source
@@ -195,7 +205,7 @@ LDFLAGS = $(MCU) -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET)
 #   output file will contain source code, ensure that you protect its confidentiality.
 .PHONY : all rm_app_bin flash flash-pt flash-all flash-all-pt
 all:rm_app_bin $(BUILD_DIR)/$(TARGET).elf $(BIN_DIR)/$(TARGET).bin
-	$(PREPEND_TOOL) -b 12 -t app_code -p $(BIN_DIR)/$(TARGET).bin -m 0 -i "mp.ini" -c sha256
+	$(PREPEND) -b $(PREPEND_IC) -t app_code -p $(BIN_DIR)/$(TARGET).bin -m 0 -i mp.ini -c sha256
 
 
 # Override port: make flash COM_PORT=COM3

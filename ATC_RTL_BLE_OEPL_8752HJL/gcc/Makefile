@@ -1,7 +1,33 @@
 ######################################
 # target
 ######################################
-TARGET = ATC_RTL_BLE_OEPL_8752
+# Every panel gets its own firmware binary: bin/$(BIN_BASE)_<suffix>.bin
+#
+# IMPORTANT: the OpenEPaperLink AP can only handle firmware file names with
+# less than 32 characters, so BIN_BASE plus the panel suffix plus ".bin" must
+# stay below that. Check with "make names".
+BIN_BASE = ATC_OEPL_BLE_8752
+
+# Panels that can be built (make PANEL=... / plain make builds all of them)
+PANEL_LIST = ELM35 FPC7909 HINK
+
+# Compile time define per panel (see src/panel_config.h)
+PANEL_DEFS_ELM35   = -DPANEL_ELM35
+PANEL_DEFS_FPC7909 = -DPANEL_FPC7909
+PANEL_DEFS_HINK    = -DPANEL_HINK_E0276A01
+
+# File name suffix per panel (keep short, see 32 character limit above)
+PANEL_SUFFIX_ELM35   = ELM35
+PANEL_SUFFIX_FPC7909 = FPC7909
+PANEL_SUFFIX_HINK    = HINK28
+
+PANEL ?= ELM35
+
+ifeq ($(PANEL_DEFS_$(PANEL)),)
+$(error Unknown PANEL "$(PANEL)", use one of: $(PANEL_LIST))
+endif
+
+TARGET = $(BIN_BASE)_$(PANEL_SUFFIX_$(PANEL))
 
 ######################################
 # building variables
@@ -14,8 +40,9 @@ OPT = -O1
 #######################################
 # paths
 #######################################
-# Build path
-BUILD_DIR = build
+# Build path (one object dir per panel, the panel changes compile time defines)
+BUILD_ROOT = build
+BUILD_DIR = $(BUILD_ROOT)/$(PANEL)
 BIN_DIR = bin
 
 ######################################
@@ -24,6 +51,11 @@ BIN_DIR = bin
 COM_PORT = COM35
 LOADER   = rtl8762_loader.py
 FW_B     = RTL8762H_FW_A.bin
+
+# Realtek MP header tool (Windows binary).
+# On Linux/macOS run it through wine:  make PREPEND="wine prepend_header.exe"
+PREPEND ?= prepend_header.exe
+PREPEND_IC = 16
 
 # Local SDK copy (relative to this Makefile, which lives in gcc/)
 SDK  = ../sdk
@@ -111,16 +143,7 @@ AS_DEFS =
 # AS Defines END
 
 # C Defines
-PANEL ?= ELM35
-ifeq ($(PANEL),ELM35)
-C_DEFS = -DPANEL_ELM35
-else ifeq ($(PANEL),FPC7909)
-C_DEFS = -DPANEL_FPC7909
-else ifeq ($(PANEL),HINK)
-C_DEFS = -DPANEL_HINK_E0276A01
-else
-$(error PANEL must be ELM35, FPC7909 or HINK)
-endif
+C_DEFS = $(PANEL_DEFS_$(PANEL))
 # C Defines END
 
 # AS Includes
@@ -199,26 +222,58 @@ LDFLAGS = $(MCU) -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET)
 #   The '-S' flag interleaves source code with disassembled output, which is useful
 #   for correlating the source with the corresponding machine code. However, since the
 #   output file will contain source code, ensure that you protect its confidentiality.
-.PHONY : all rm_app_bin flash flash-pt flash-all flash-all-pt
-all:rm_app_bin $(BUILD_DIR)/$(TARGET).elf $(BIN_DIR)/$(TARGET).bin
-	runPrepend.bat
+.PHONY : all all-panels one-panel names rm_app_bin flash flash-pt flash-all flash-all-pt
+
+# Plain "make" builds a binary for every panel of PANEL_LIST,
+# "make PANEL=FPC7909" builds only that one.
+ifeq ($(origin PANEL),command line)
+all: one-panel
+else
+all: all-panels
+endif
+
+# No parallel build: the panels share bin/, app.ld.gen and the MP header tool
+.NOTPARALLEL:
+
+# One sub make per panel (MAKE is quoted, its path can contain spaces)
+define build_panel
+"$(MAKE)" PANEL=$(1) one-panel
+
+endef
+
+all-panels:
+	$(foreach p,$(PANEL_LIST),$(call build_panel,$(p)))
+	@echo Built panels: $(PANEL_LIST)
+
+one-panel:rm_app_bin $(BUILD_DIR)/$(TARGET).elf $(BIN_DIR)/$(TARGET).bin
+	$(PREPEND) -b $(PREPEND_IC) -t app_code -p $(BIN_DIR)/$(TARGET).bin -m 0 -i mp.ini -c sha256
+
+# Print the firmware file name of every panel, the OpenEPaperLink AP
+# needs names with less than 32 characters
+define print_name
+@echo $(BIN_BASE)_$(PANEL_SUFFIX_$(1)).bin
+
+endef
+
+names:
+	$(foreach p,$(PANEL_LIST),$(call print_name,$(p)))
 
 
 # Override port: make flash COM_PORT=COM3
 # App-only flash: update app image at 0x836000 (normal workflow after first flash)
-flash: all
+flash: one-panel
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x836000 -i $(BIN_DIR)/$(TARGET).bin --reboot
 
 # Like flash, but keeps UART open after reboot (Ctrl+C to exit)
-flash-pt: all
+flash-pt: one-panel
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x836000 -i $(BIN_DIR)/$(TARGET).bin --reboot --passthrough
 
 # Full flash: system blob at 0x801000 + app at 0x836000 (first time / after SDK update)
-flash-all: all
+flash-all: one-panel
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x801000 -i data_0x801000.bin
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x836000 -i $(BIN_DIR)/$(TARGET).bin --reboot
 
-flash-all-pt: all
+flash-all-pt: one-panel
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x801000 -i data_0x801000.bin
 	python $(LOADER) flash-write -p $(COM_PORT) -f $(FW_B) --addr 0x836000 -i $(BIN_DIR)/$(TARGET).bin --reboot --passthrough
 
@@ -243,7 +298,7 @@ $(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR)
 $(BUILD_DIR)/%.o: %.s Makefile | $(BUILD_DIR)
 	$(AS) -c $(ASFLAGS) $< -o $@
 
-$(LDSCRIPT):
+$(LDSCRIPT): $(basename $(LDSCRIPT))
 	$(CC) -E -P -x c $(C_INCLUDES) $(basename $@) -o $@
 
 $(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) Makefile | $(LDSCRIPT)
@@ -266,7 +321,7 @@ $(BIN_DIR):
 # clean up
 #######################################
 clean:
-	-rm -fR $(BUILD_DIR)
+	-rm -fR $(BUILD_ROOT)
 	-rm -fR $(BIN_DIR)
 	-rm -f $(LDSCRIPT)
 

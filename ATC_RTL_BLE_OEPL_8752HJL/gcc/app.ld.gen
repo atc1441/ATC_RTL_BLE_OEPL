@@ -20,7 +20,7 @@ SECTIONS
     } >APP_FLASH
     FLASH_START_ADDR :
     {
-         build/startup_rtl876x_gcc.o(RESET)
+         *startup_rtl876x_gcc.o(RESET)
          . = ALIGN(4);
     } >APP_FLASH
     __flash_start_load_ad__ = LOADADDR(FLASH_START_ADDR);

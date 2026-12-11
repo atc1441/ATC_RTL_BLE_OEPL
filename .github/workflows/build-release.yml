@@ -1,0 +1,157 @@
+name: Build firmware
+
+# Builds one firmware binary for every supported hardware type and publishes
+# them as a GitHub release on every push to the default branch.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Toolchain the firmware is developed and tested with
+  ARM_GCC_RELEASE: '10.3-2021.10'
+  # OpenEPaperLink AP limit for firmware file names
+  OEPL_NAME_LIMIT: 32
+
+jobs:
+  build:
+    # The Realtek MP header tool (prepend_header.exe) is a Windows binary
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set firmware version
+        shell: bash
+        run: |
+          VERSION="1.0.${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+          echo "Firmware version: $VERSION"
+
+      - name: Install arm-none-eabi-gcc
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: ${{ env.ARM_GCC_RELEASE }}
+
+      - name: Install make
+        run: choco install make --no-progress -y
+
+      # The Makefiles use sh/rm/mkdir, make only finds them if the POSIX
+      # tools that ship with Git for Windows are in PATH
+      - name: Add POSIX tools to PATH
+        run: echo "C:\Program Files\Git\usr\bin" >> $env:GITHUB_PATH
+
+      - name: Show tool versions
+        shell: bash
+        run: |
+          arm-none-eabi-gcc --version | head -1
+          make --version | head -1
+          which sh rm mkdir
+
+      # Plain "make" builds every panel of the project (see PANEL_LIST in the
+      # 8752HJL Makefile), the other projects are single hardware types.
+      - name: Build RTL8752HJL BLE (all panels)
+        shell: bash
+        working-directory: ATC_RTL_BLE_OEPL_8752HJL/gcc
+        run: make
+
+      - name: Build RTL8762ESL BLE (EL058 5.85")
+        shell: bash
+        working-directory: ATC_RTL_BLE_OEPL_8762ESL/gcc
+        run: make
+
+      - name: Build RTL8762ESL BLE (EL097 9.7")
+        shell: bash
+        working-directory: ATC_RTL_BLE_OEPL_8762ESL_97/gcc
+        run: make
+
+      - name: Build RTL8752HJL 802.15.4
+        shell: bash
+        working-directory: ATC_RTL_ZB_OEPL_8752HJL/gcc
+        run: make
+
+      - name: Collect firmware
+        shell: bash
+        run: |
+          mkdir -p release
+          cp ATC_RTL_BLE_OEPL_8752HJL/gcc/bin/*.bin release/
+          cp ATC_RTL_BLE_OEPL_8762ESL/gcc/bin/*.bin release/
+          cp ATC_RTL_BLE_OEPL_8762ESL_97/gcc/bin/*.bin release/
+          cp ATC_RTL_ZB_OEPL_8752HJL/gcc/bin/*.bin release/
+          ls -l release/
+
+      # The OEPL AP cannot handle firmware file names with 32 characters or
+      # more, so a too long name has to break the build.
+      - name: Check firmware file names
+        shell: bash
+        run: |
+          status=0
+          for f in release/*.bin; do
+            name=$(basename "$f")
+            len=${#name}
+            if [ "$len" -ge "${OEPL_NAME_LIMIT}" ]; then
+              echo "::error::$name has $len characters, the OEPL AP needs less than ${OEPL_NAME_LIMIT}"
+              status=1
+            else
+              echo "ok   $name ($len characters)"
+            fi
+          done
+          exit $status
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          cd release
+          sha256sum *.bin > SHA256SUMS.txt
+          {
+            echo "Firmware version **${VERSION}**, built from \`${GITHUB_SHA}\`."
+            echo
+            echo "One binary per hardware type, file names are kept below ${OEPL_NAME_LIMIT} characters so"
+            echo "they can be used directly with an OpenEPaperLink AP."
+            echo
+            echo "| Firmware | Chip | Radio | Panel / tag | OEPL type |"
+            echo "|---|---|---|---|---|"
+            echo "| \`ATC_OEPL_BLE_8752_ELM35.bin\` | RTL8752HJL | BLE | ELM35R2C4P 3.5\" BWRY 224x480 | \`0x53\` |"
+            echo "| \`ATC_OEPL_BLE_8752_FPC7909.bin\` | RTL8752HJL | BLE | FPC-7909 / ELM75R8B4C 7.5\" BWRY 800x480 | \`0x4C\` |"
+            echo "| \`ATC_OEPL_BLE_8752_HINK28.bin\` | RTL8752HJL | BLE | HINK-E0276A01 / EL028R8B4C 2.8\" BWRY 128x296 | \`0x6E\` |"
+            echo "| \`ATC_OEPL_BLE_8762_EL058.bin\` | RTL8762ESL | BLE | EL058R2CRN 5.85\" BWR 272x792 | \`0x41\` |"
+            echo "| \`ATC_OEPL_BLE_8762_EL097.bin\` | RTL8762ESL | BLE | EL097R2CRN 9.7\" BWR 960x672 | \`0x2E\` |"
+            echo "| \`ATC_OEPL_ZB_8752_ELM35.bin\` | RTL8752HJL | 802.15.4 | ELM35R2C4P 3.5\" BWRY 224x480 | \`0x53\` |"
+            echo
+            echo "Flashing is described in the [README](https://github.com/${GITHUB_REPOSITORY}#flashing)."
+            echo
+            echo "### SHA256"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } > ../release_notes.md
+          cat ../release_notes.md
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC_RTL_OEPL_firmware_v${{ env.VERSION }}
+          path: release/
+
+      - name: Publish release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Re-running the same workflow run replaces its release
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "Firmware $TAG" \
+            --notes-file release_notes.md \
+            --latest \
+            release/*.bin release/SHA256SUMS.txt

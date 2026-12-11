@@ -1,7 +1,12 @@
 ######################################
 # target
 ######################################
-TARGET = ATC_RTL_ZB_OEPL_8752
+# Firmware file name. One binary per hardware type, the name carries the
+# panel/tag type.
+#
+# IMPORTANT: the OpenEPaperLink AP can only handle firmware file names with
+# less than 32 characters, so keep this short.
+TARGET = ATC_OEPL_ZB_8752_ELM35
 
 ######################################
 # building variables
@@ -24,6 +29,11 @@ BIN_DIR = bin
 COM_PORT = COM35
 LOADER   = rtl8762_loader.py
 FW_B     = RTL8762H_FW_A.bin
+
+# Realtek MP header tool (Windows binary).
+# On Linux/macOS run it through wine:  make PREPEND="wine prepend_header.exe"
+PREPEND ?= prepend_header.exe
+PREPEND_IC = 16
 
 # Local SDK copy (relative to this Makefile, which lives in gcc/)
 SDK  = ../sdk
@@ -199,7 +209,7 @@ LDFLAGS = $(MCU) -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET)
 #   output file will contain source code, ensure that you protect its confidentiality.
 .PHONY : all rm_app_bin flash flash-pt flash-all flash-all-pt
 all:rm_app_bin $(BUILD_DIR)/$(TARGET).elf $(BIN_DIR)/$(TARGET).bin
-	runPrepend.bat
+	$(PREPEND) -b $(PREPEND_IC) -t app_code -p $(BIN_DIR)/$(TARGET).bin -m 0 -i mp.ini -c sha256
 
 
 # Override port: make flash COM_PORT=COM3

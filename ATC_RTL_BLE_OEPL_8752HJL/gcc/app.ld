@@ -39,7 +39,7 @@ SECTIONS
     ENCRYPTION_RAM_CODE  :
     {
         __encryption_ram_code_start__ = .;
-        build/startup_rtl876x_gcc.o(RESET)
+        *startup_rtl876x_gcc.o(RESET)
         . = ALIGN(4);
         KEEP(*(.app.encryption.text))
         KEEP(*(.enc.dummy.align))
@@ -51,7 +51,7 @@ SECTIONS
 #else
     FLASH_START_ADDR :
     {
-         build/startup_rtl876x_gcc.o(RESET)
+         *startup_rtl876x_gcc.o(RESET)
          . = ALIGN(4);
     } >APP_FLASH
     __flash_start_load_ad__ = LOADADDR(FLASH_START_ADDR);

@@ -117,7 +117,7 @@ make
 The output application is:
 
 ```text
-bin/ATC_RTL_BLE_OEPL_8762_97.bin
+bin/ATC_OEPL_BLE_8762_EL097.bin
 ```
 
 The tested development build used GNU Arm Embedded Toolchain
@@ -151,7 +151,7 @@ The Makefile writes:
 
 ```text
 0x801000  matching data_0x801000.bin from ATC_RTL_BLE_OEPL_8762ESL
-0x832000  ATC_RTL_BLE_OEPL_8762_97.bin
+0x832000  ATC_OEPL_BLE_8762_EL097.bin
 ```
 
 For later application-only updates:
