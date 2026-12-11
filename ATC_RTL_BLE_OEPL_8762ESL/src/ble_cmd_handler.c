@@ -592,6 +592,21 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload)
         ble_send_notify(BLE_CMD_ACK_DEBUG_INFO_STATUS, NULL, 0);
         break;
 
+    /* Follow what the tag prints, over the connection. */
+    case BLE_CMD_LOG_STREAM: {
+        uint8_t on = (len >= 1 && payload[0]) ? 1u : 0u;
+        printf("CMD LOG_STREAM %s\n", on ? "on" : "off");
+        if (!log_stream_enable(on))
+        {
+            /* Refused rather than silently quiet, so a client stops waiting
+             * for text that is never going to come. */
+            ble_send_notify(BLE_CMD_ERR, NULL, 0);
+            break;
+        }
+        ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
+        break;
+    }
+
     /* What the panel is showing, in full; the advertisement has room only for
      * the CRC16 of it. Layout in ble_cmd_handler.h. */
     case BLE_CMD_GET_IMG_VER: {

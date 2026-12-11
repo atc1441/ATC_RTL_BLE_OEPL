@@ -33,6 +33,13 @@ extern "C" {
 #define BLE_CMD_SET_LED             21
 #define BLE_CMD_READ_DEBUG          22
 #define BLE_CMD_REBOOT              23
+/* Turns the log stream on (payload 01) or off (00, or no payload). While it
+ * is on the tag sends what it prints as BLE_CMD_ACK_LOG_DATA, as it prints
+ * it; text that has been sent is dropped from its ring, so nothing arrives
+ * twice. Answered with BLE_CMD_ACK_CMD. The tag switches it off by itself
+ * when the connection ends. */
+#define BLE_CMD_LOG_STREAM          34
+
 /* Asks what is on the panel right now, answered with BLE_CMD_ACK_IMG_VER.
  * Takes no payload.
  *
@@ -60,6 +67,10 @@ extern "C" {
 #define BLE_CMD_ACK_DYNAMIC_ERR     207
 #define BLE_CMD_ERR_FILE_TOO_BIG    208
 #define BLE_CMD_ACK_DEBUG_INFO_STATUS 209
+/* Log text while BLE_CMD_LOG_STREAM is on: the payload is the text and
+ * nothing else, no header, no offset, no length. */
+#define BLE_CMD_ACK_LOG_DATA        214
+
 /* Answer to BLE_CMD_GET_IMG_VER, 11 bytes:
  *
  *   off  len  meaning

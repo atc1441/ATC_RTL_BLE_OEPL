@@ -21,6 +21,7 @@
 #include <rtl876x_uart.h>
 #include <rtl876x_rcc.h>
 #include <rtl876x_pinmux.h>
+#include <os_mem.h>
 #include "board.h"
 
 /* --------------------------------------------------------------------------
@@ -75,6 +76,98 @@ void uart_print_init(void)
 }
 
 /* --------------------------------------------------------------------------
+ * The log ring — see retarget.h.
+ *
+ * Indices run free and are masked on use, so the fill level is a plain
+ * subtraction and there is no empty/full ambiguity to get wrong. A full ring
+ * drops its oldest text: the tag prints faster during a transfer than a
+ * connection can carry the lines away, and the newest text is the useful one.
+ *
+ * Nothing is locked. Two tasks printing at the same moment can interleave
+ * their text, which costs a scrambled line in a log - never more than that,
+ * because every access is masked into the buffer and the reader touches only
+ * its own index.
+ * -------------------------------------------------------------------------- */
+#define LOG_RING_SIZE 512u          /* power of two */
+
+/* Out of the heap, and only the first time a client asks for the log. The
+ * application's own RAM is full on the RTL8752HJL - a static buffer of this
+ * size does not fit - while the heap has tens of kilobytes free, and a tag
+ * nobody ever follows pays nothing at all for the feature.
+ *
+ * Never freed once it exists. Freeing would mean another task could be inside
+ * log_ring_put() holding the pointer it had just read, and 512 bytes is not
+ * worth a use-after-free in a path that every printf goes through. */
+static char *log_ring;
+static volatile uint16_t log_head;
+static volatile uint16_t log_tail;
+static volatile uint8_t log_ring_on;
+static volatile uint8_t log_ring_held;
+
+uint8_t log_ring_enable(uint8_t on)
+{
+    if (!on)
+    {
+        log_ring_on = 0;
+        log_ring_held = 0;
+        return 1;
+    }
+    if (log_ring == NULL)
+    {
+        log_ring = (char *)os_mem_alloc(RAM_TYPE_DATA_ON, LOG_RING_SIZE);
+        if (log_ring == NULL)
+            return 0;               /* no room: the client is told so */
+    }
+    if (!log_ring_on)
+        log_tail = log_head;        /* start with what happens from now on */
+    log_ring_on = 1;
+    log_ring_held = 0;
+    return 1;
+}
+
+uint8_t log_ring_enabled(void)
+{
+    return log_ring_on;
+}
+
+void log_ring_hold(uint8_t on)
+{
+    log_ring_held = on ? 1u : 0u;
+}
+
+void log_ring_put(const char *s)
+{
+    uint16_t h;
+    if (!log_ring_on || log_ring_held)
+        return;
+    h = log_head;
+    while (*s)
+        log_ring[h++ & (LOG_RING_SIZE - 1u)] = *s++;
+    log_head = h;
+    if ((uint16_t)(log_head - log_tail) > LOG_RING_SIZE)
+        log_tail = (uint16_t)(log_head - LOG_RING_SIZE);
+}
+
+uint16_t log_ring_pending(void)
+{
+    return (uint16_t)(log_head - log_tail);
+}
+
+uint16_t log_ring_peek(char *dst, uint16_t max)
+{
+    uint16_t n = 0;
+    uint16_t t = log_tail;
+    while (n < max && t != log_head)
+        dst[n++] = log_ring[t++ & (LOG_RING_SIZE - 1u)];
+    return n;
+}
+
+void log_ring_drop(uint16_t n)
+{
+    log_tail = (uint16_t)(log_tail + n);
+}
+
+/* --------------------------------------------------------------------------
  * uart_puts — send a null-terminated string, \n -> \r\n.
  *
  * RCC_PeriphClockCmd is called ONCE per string, not per byte.
@@ -92,6 +185,9 @@ void uart_print_init(void)
  * -------------------------------------------------------------------------- */
 void uart_puts(const char *s)
 {
+    /* The same text a BLE client can read along with; a no-op unless one
+     * asked for it. */
+    log_ring_put(s);
     RCC_PeriphClockCmd(APBPeriph_UART0, APBPeriph_UART0_CLOCK, ENABLE);
     while (*s)
     {

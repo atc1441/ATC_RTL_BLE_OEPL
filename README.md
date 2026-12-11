@@ -16,6 +16,8 @@ Custom E-Paper firmware for Realtek RTL8762ESL and RTL8752HJL microcontrollers. 
 - **OTA Updates:** Support for Over-the-Air firmware updates via BLE.
 - **Ultra-Low Power:** Optimized for minimal power consumption using the Deep Sleep mode (DLPS) of the Realtek chips.
 - **Battery Monitoring:** Integrated measurement and transmission of battery voltage to the Access Point.
+- **Readable log over BLE:** what the tag prints on its UART can be followed over a BLE connection, so a tag on a wall can be watched without a wire to it (see below).
+- **Hangs up an unused connection:** a BLE link costs power for as long as it is open, so a tag that has received nothing for five minutes disconnects by itself and goes back to advertising. A transfer keeps the link for as long as it runs.
 - **Reports what the panel shows:** the advertisement carries a CRC of the image version that is on the display plus a wake-up reason, so an AP notices a restart or a picture that came from somewhere else and sends its content again (see below).
 
 ### What the tag reports over BLE
@@ -47,6 +49,24 @@ payload), answered with `215` (`BLE_CMD_ACK_IMG_VER`): 8 bytes image version,
 2 bytes of the same CRC, 1 byte image slot (`0xFF` when the panel shows no
 transferred image).
 
+### The tag's log over BLE
+Command `34` (`BLE_CMD_LOG_STREAM`) with payload `01` starts the stream, `00`
+stops it. While it runs, the tag sends what it prints as `214`
+(`BLE_CMD_ACK_LOG_DATA`) — the payload is the text and nothing else. Text that
+has been sent is dropped from the tag's ring buffer, so nothing arrives twice.
+
+The ring is 512 bytes and is taken from the heap the first time a client asks,
+so a tag nobody follows pays nothing for it; a tag that prints faster than the
+connection carries the text away drops its oldest lines. The stream switches
+itself off when the connection ends, so it is never left running for whoever
+connects next.
+
+Streaming does not keep the connection alive by itself: the idle timeout above
+counts what the tag *receives*, and text it sends out is not a sign that anyone
+is still listening. [The upload
+page](https://atc1441.github.io/ATC_BLE_OEPL_Image_Upload.html) shows it under
+Tag Info.
+
 ## Supported & Tested Models
 Every supported hardware type gets its own firmware binary. The file name contains
 the panel/tag type and is intentionally kept below 32 characters, because the
@@ -77,15 +97,15 @@ All projects share **one** version, defined in
 [`common/firmware_version.h`](common/firmware_version.h):
 
 ```c
-#define FIRMWARE_VERSION 0x0055
+#define FIRMWARE_VERSION 0x0056
 ```
 
 This single value is
 
 - reported to the OpenEPaperLink AP (BLE advertisement / 802.15.4 TagInfo),
-- shown on the boot/status screen of the tag as `FW: v0055`,
-- the GitHub release tag: `FIRMWARE_VERSION 0x0055` is published as release
-  **`v0055`**.
+- shown on the boot/status screen of the tag as `FW: v0056`,
+- the GitHub release tag: `FIRMWARE_VERSION 0x0056` is published as release
+  **`v0056`**.
 
 So the version of a release is exactly the version the tag reports to the AP.
 Bump that one define to make a new version, the CI build fails if a project

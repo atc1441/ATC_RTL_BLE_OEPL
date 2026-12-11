@@ -250,6 +250,18 @@ void adv_refresh(void);
  * and does not return when there is no connection to close. */
 void reboot_request(void);
 
+/* Resets the idle timer of an open connection: called for everything that
+ * arrives from the central, so a connection that is being used is never cut.
+ * See the idle timeout in peripheral_app.c. */
+void ble_conn_touch(void);
+
+/* Streams what the tag prints to the connected client as it prints it, see
+ * the log ring in retarget.h. Switched on and off by BLE_CMD_LOG_STREAM and
+ * switched off on its own when the connection ends, so it is never left
+ * running for whoever connects next. */
+/* Returns 0 when it could not be switched on (no memory for the ring). */
+uint8_t log_stream_enable(uint8_t on);
+
 /* Generate tentative random BLE address and set advertising to random type.
  * Call from app_le_gap_init() before os_sched_start(). */
 void ble_addr_early_init(void);
@@ -259,6 +271,7 @@ void ble_addr_early_init(void);
 #define IO_MSG_TYPE_DRAW      0x20u  /* u.param = EEPROM address, subtype = lut */
 #define IO_MSG_TYPE_EPD_POLL  0x21u  /* periodic BUSY-pin check after refresh    */
 #define IO_MSG_TYPE_OTA_APPLY 0x22u  /* apply staged firmware; u.param = fw_size */
+#define IO_MSG_TYPE_LOG_PUSH  0x23u  /* send waiting log text to the client    */
 
 /**
  * @brief    All the application messages are pre-handled in this function

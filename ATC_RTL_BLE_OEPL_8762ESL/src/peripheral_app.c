@@ -84,6 +84,166 @@ T_SERVER_ID custom_srv_id;
 T_GAP_DEV_STATE gap_dev_state = {0, 0, 0, 0};                  /**< GAP device state */
 T_GAP_CONN_STATE gap_conn_state = GAP_CONN_STATE_DISCONNECTED; /**< GAP connection state */
 
+/* ---- log stream -----------------------------------------------------------
+ * What the tag prints, pushed to the client as it is printed. The ring in
+ * retarget.c collects it; this empties the ring over the connection.
+ *
+ * Pushed from the app task rather than from the timer: a notification in the
+ * same place as every other one. The timer only posts a message.
+ *
+ * LOG_CHUNK is what fits comfortably in one notification. Nothing is dropped
+ * from the ring until the stack has taken it, so a push that finds no credits
+ * costs nothing but a retry on the next tick. */
+#define LOG_PUSH_TICK_MS 250
+#define LOG_CHUNK 176
+
+static void *log_timer = NULL;
+static uint8_t log_stream_on = 0;
+static volatile uint8_t log_push_pending = 0;
+
+static void log_timer_cb(void *arg)
+{
+    T_IO_MSG msg;
+    (void)arg;
+    /* Nothing printed since the last tick: do not wake the app task for it.
+     * A tag that is quiet costs no more than the timer itself. */
+    if (log_ring_pending() == 0)
+        return;
+    /* One push on its way at a time. The app task is busy for tens of
+     * seconds while a panel refreshes, and a tick every 250 ms would put a
+     * hundred messages into an IO queue that holds 32 - a queue the draw and
+     * the EPD poll share. The overflow would be printed, every printed line
+     * is more log to push, and the next tick would try again. The text waits
+     * in the ring instead, which is what the ring is for. */
+    if (log_push_pending)
+        return;
+    msg.type = IO_MSG_TYPE_LOG_PUSH;
+    msg.subtype = 0;
+    msg.u.param = 0;
+    log_push_pending = 1;
+    if (!app_send_msg_to_apptask(&msg))
+        log_push_pending = 0;
+}
+
+uint8_t log_stream_enable(uint8_t on)
+{
+    if (!on)
+    {
+        log_stream_on = 0;
+        log_push_pending = 0;
+        log_ring_enable(0);
+        if (log_timer != NULL)
+            os_timer_stop(&log_timer);
+        return 1;
+    }
+    if (!log_ring_enable(1))
+    {
+        printf("LOG: no memory for the ring\n");
+        return 0;
+    }
+    log_stream_on = 1;
+    if (log_timer == NULL)
+        os_timer_create(&log_timer, "log_push", 0, LOG_PUSH_TICK_MS, true,
+                        log_timer_cb);
+    os_timer_start(&log_timer);
+    return 1;
+}
+
+static void log_stream_push(void)
+{
+    uint8_t buf[2 + LOG_CHUNK];
+    uint16_t n;
+
+    log_push_pending = 0;
+    if (!log_stream_on || gap_conn_state != GAP_CONN_STATE_CONNECTED)
+        return;
+    /* Everything printed from here until the stack reports the notification
+     * as sent stays out of the ring - see log_ring_hold() and the send
+     * complete event in app_profile_callback(). Without it, the line the
+     * stack prints about sending the log would itself become log to send. */
+    log_ring_hold(1);
+    n = log_ring_peek((char *)&buf[2], LOG_CHUNK);
+    if (n == 0)
+    {
+        log_ring_hold(0);
+        return;
+    }
+    buf[0] = (uint8_t)(BLE_CMD_ACK_LOG_DATA >> 8);
+    buf[1] = (uint8_t)(BLE_CMD_ACK_LOG_DATA & 0xFFu);
+    if (app_send_custom_notification(0, buf, (uint16_t)(n + 2)))
+        log_ring_drop(n);
+    else
+        log_ring_hold(0);       /* nothing on its way, nothing to wait for */
+}
+
+/* ---- idle connection ------------------------------------------------------
+ * A link nobody is using is not free. The tag has to be awake for every
+ * connection event for as long as the connection is up, many times a second,
+ * whether anything is being asked of it or not - and that is the difference
+ * between a tag that lasts years on its battery and one that does not.
+ *
+ * Until now the only way out was the central hanging up or its supervision
+ * timeout expiring after it was gone for good, and a browser tab left open or
+ * a phone whose screen went off does neither: it holds the link indefinitely.
+ * The tag cannot tell "still needed" from "forgotten", so after five minutes
+ * in which nothing arrived it hangs up itself. Nothing is lost - it goes on
+ * advertising, so the next client simply connects again.
+ *
+ * Measured on what arrives, not on what the tag sends. The other direction
+ * would defeat the timeout: the tag's own notifications would keep its link
+ * alive with nobody at the other end.
+ *
+ * Counted in ticks rather than against a clock, because a count cannot wrap
+ * and needs no time source: ble_conn_touch() puts it back to zero on every
+ * incoming command, including every block of an image transfer. Five minutes
+ * is deliberately longer than the three the upload page uses, so in normal
+ * use the client is the one that says goodbye and this is only the backstop
+ * for one that never does. */
+#define BLE_IDLE_TICK_MS 10000
+#define BLE_IDLE_TICKS   30     /* 30 x 10 s = 5 minutes */
+
+static void *idle_timer = NULL;
+static uint8_t idle_ticks = 0;
+
+/* Called for everything that arrives from the central - and only from
+ * there. The log stream deliberately does not come through here: text the tag
+ * sends out is not a sign that anyone is still listening, and counting it
+ * would mean a client that asked for the log once keeps the tag awake for
+ * ever. The client's own re-arm of the stream does count, because that is the
+ * client talking. */
+void ble_conn_touch(void)
+{
+    idle_ticks = 0;
+}
+
+static void idle_timer_cb(void *arg)
+{
+    (void)arg;
+    if (gap_conn_state != GAP_CONN_STATE_CONNECTED)
+        return;
+    if (++idle_ticks < BLE_IDLE_TICKS)
+        return;
+    idle_ticks = 0;
+    printf("BLE: nothing received for %u s, hanging up\n",
+           (unsigned)(BLE_IDLE_TICK_MS / 1000u * BLE_IDLE_TICKS));
+    le_disconnect(0);
+}
+
+static void idle_watch_start(void)
+{
+    idle_ticks = 0;
+    if (idle_timer == NULL)
+        os_timer_create(&idle_timer, "ble_idle", 0, BLE_IDLE_TICK_MS, true,
+                        idle_timer_cb);
+    os_timer_start(&idle_timer);
+}
+
+static void idle_watch_stop(void)
+{
+    if (idle_timer != NULL)
+        os_timer_stop(&idle_timer);
+}
+
 /* ---- reboot ---------------------------------------------------------------
  * A reboot over BLE has to leave the client with a complete answer, and the
  * order of that matters more than the speed:
@@ -431,6 +591,10 @@ void app_handle_io_msg(T_IO_MSG io_msg)
         }
         break;
 
+    case IO_MSG_TYPE_LOG_PUSH:
+        log_stream_push();
+        break;
+
     case IO_MSG_TYPE_OTA_APPLY:
         /* Stop advertising and EPD poll timer before overwriting flash. */
         os_timer_stop(&epd_poll_timer);
@@ -521,6 +685,10 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
             APP_PRINT_ERROR1("app_handle_conn_state_evt: connection lost cause 0x%x", disc_cause);
         }
 
+        idle_watch_stop();
+        /* Never left running for whoever connects next. */
+        log_stream_enable(0);
+
         /* Last step of a reboot over BLE: the link is down, either because
          * the client hung up after reading its ACK - the normal case - or
          * because reboot_hang_up() ended it here. Does not return. */
@@ -546,6 +714,8 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
         APP_PRINT_INFO5("GAP_CONN_STATE_CONNECTED:remote_bd %s, remote_addr_type %d, conn_interval 0x%x, conn_latency 0x%x, conn_supervision_timeout 0x%x",
                         TRACE_BDADDR(remote_bd), remote_bd_type,
                         conn_interval, conn_latency, conn_supervision_timeout);
+        /* Watch for a client that connects and then forgets about the tag. */
+        idle_watch_start();
     }
     break;
 
@@ -848,6 +1018,10 @@ T_APP_RESULT app_profile_callback(T_SERVER_ID service_id, void *p_data)
              * link may be dropped now. Also on failure - waiting for a
              * notification that is not coming only delays the restart. */
             reboot_notify_sent();
+            /* Last thing in here on purpose: the two lines above are printed
+             * for every notification, including the ones carrying the log,
+             * and capturing those would keep the stream fed by itself. */
+            log_ring_hold(0);
         }
         break;
 
@@ -862,6 +1036,8 @@ T_APP_RESULT app_profile_callback(T_SERVER_ID service_id, void *p_data)
         {
         case CUSTOM_SERVICE_WRITE_MSG:
         {
+            /* Something arrived, so this connection is in use. */
+            ble_conn_touch();
             if (p_custom_data->len >= 2)
             {
                 uint16_t cmdId = (p_custom_data->p_value[0] << 8) | p_custom_data->p_value[1];
