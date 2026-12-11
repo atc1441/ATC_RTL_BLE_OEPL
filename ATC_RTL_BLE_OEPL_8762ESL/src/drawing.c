@@ -180,14 +180,22 @@ static uint16_t crc16_ccitt(const uint8_t *p, uint8_t len)
     return crc;
 }
 
+/* Both of these only record what the panel is about to show - deliberately
+ * no more than that.
+ *
+ * shown_image_set() is called from the draw path between "the image is in the
+ * panel's RAM" and "g_epd_refreshing = true", and until that flag is set the
+ * DLPS callbacks do not latch the EPD pins. Anything in here that can block,
+ * sleep or let another task run would risk the refresh itself, so this stays
+ * a leaf: a copy and a CRC over eight bytes.
+ *
+ * The advertisement is rebuilt where the refresh is found to have finished
+ * (the EPD poll in peripheral_app.c), which is both safe and the moment the
+ * image is actually on the glass. */
 void shown_image_set(const uint8_t *ver8)
 {
     memcpy(shown_image_ver, ver8, 8);
     shown_image_crc = crc16_ccitt(shown_image_ver, 8);
-    /* Straight into the advertisement. The periodic rebuild is minutes away,
-     * and a receiver that reads a stale version concludes the panel is not
-     * showing its content and sends the image again. */
-    adv_refresh();
 }
 
 void shown_image_clear(void)

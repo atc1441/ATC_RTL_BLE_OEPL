@@ -10,6 +10,7 @@
 #include "platform_utils.h"
 #include "ota.h"
 #include "mac_edit.h"
+#include "rtl876x_wdg.h"
 
 /* ---- Configuration ------------------------------------------------------ */
 #define MAX_BLE_PACKET_SIZE     512
@@ -31,8 +32,6 @@ uint8_t  nextImgSlot   = 0;
 uint8_t  imgSlots      = 0;   /* computed from EEPROM_IMG_LEN / img_each() */
 uint8_t  drawWithLut   = 0;
 uint32_t imageSize     = 0;
-
-uint32_t doRebootOrFirmwareUpdate = 0;
 
 /* ---- Helpers ------------------------------------------------------------ */
 
@@ -508,8 +507,11 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload) {
     case BLE_CMD_REBOOT:
         printf("CMD REBOOT\n");
         ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
+        /* Let the notification go out before the chip goes down. */
         platform_delay_ms(50);
-        doRebootOrFirmwareUpdate = 0x84722338UL;
+        /* Clean and immediate restart, the same call the MAC change and the
+         * firmware update use. Does not return. */
+        WDG_SystemReset(RESET_ALL, UPPER_CMD_RESET);
         break;
 
     case BLE_CMD_SET_DYNAMIC_TYPE_READ:

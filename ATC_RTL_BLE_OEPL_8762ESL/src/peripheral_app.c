@@ -305,7 +305,16 @@ void app_handle_io_msg(T_IO_MSG io_msg)
 
     case IO_MSG_TYPE_EPD_POLL:
         if (g_epd_refreshing && epd_refresh_done())
+        {
             os_timer_stop(&epd_poll_timer);
+            /* The panel has finished drawing, so what the advertisement says
+             * about the image on it is now true. Rebuilt here rather than in
+             * the draw path: the EPD is asleep, nothing is timing critical,
+             * and waiting for the periodic rebuild would leave the old image
+             * version on the air for minutes - long enough for a receiver to
+             * decide the tag is not showing its content and send it again. */
+            adv_refresh();
+        }
         break;
 
     case IO_MSG_TYPE_OTA_APPLY:

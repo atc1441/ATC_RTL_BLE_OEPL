@@ -364,6 +364,13 @@ void app_handle_io_msg(T_IO_MSG io_msg)
             printf("EPD POLL complete at #%lu\n",
                    (unsigned long)epd_poll_msg_count);
             os_timer_stop(&epd_poll_timer);
+            /* The panel has finished drawing, so what the advertisement says
+             * about the image on it is now true. Rebuilt here rather than in
+             * the draw path: the EPD is asleep, nothing is timing critical,
+             * and waiting for the periodic rebuild would leave the old image
+             * version on the air for minutes - long enough for a receiver to
+             * decide the tag is not showing its content and send it again. */
+            adv_refresh();
         }
         break;
     }
