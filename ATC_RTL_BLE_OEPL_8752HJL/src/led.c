@@ -1,9 +1,8 @@
-/* REVIEW NEEDED */
 /*
  * OEPL LED pattern player for the RTL8752HJL.
  *
- * The 12-byte payload is struct ledFlash from
- * OEPL/Shared_OEPL_Definitions/oepl-proto.h. The access point fills that
+ * The 12-byte payload is struct ledFlash from the OpenEPaperLink
+ * oepl-proto.h. The access point fills that
  * struct and copies the bytes (web.cpp ledflash, ble_filter.cpp
  * CMD_DO_LEDFLASH). This file uses the same bitfields, so the nibble order
  * follows the compiler, not a hand-drawn byte map:
@@ -13,7 +12,7 @@
  *   then repeats, then one spare byte.
  *
  * The step order is the one in
- * public-repos/Tag_FW_nRF52811-add-pro/.../led.cpp (ledNext / ledSleep):
+ * the OpenEPaperLink nRF52811 tag firmware, led.cpp (ledNext / ledSleep):
  * a group is flashCount flashes, one every flashSpeed*100 ms, then
  * delay*100 ms, then the next group. repeats == 255 means until stopped.
  * The nRF test is "++repeat > repeats", so a pattern with repeats = N
@@ -226,8 +225,9 @@ static void led_timer_cb(void *arg) {
     return;
   }
   /* While dlps_held is set, io_dlps_exit_cb() does not run, so the AON
-   * watchdog (~60 s) would reset the chip during long flash patterns unless
-   * we feed it on each timer step (max OEPL step <= 27 s). */
+   * watchdog (30 s, app_task.c) would reset the chip during long flash
+   * patterns unless we feed it on each timer step. The longest step is
+   * 1.5 s flash period + 25.5 s delay = 27 s. */
   AON_WDG_Restart();
   if (cap_hit()) {
     led_stop();
@@ -327,15 +327,6 @@ void led_set_pattern(const uint8_t p[12]) {
   led_timer_cb(NULL);
 }
 
-#if LED_PROBE
-void led_probe_drive(uint8_t index, uint8_t level) {
-  if (index > 2)
-    return;
-  /* level is the pad level, not the colour: 0 = LOW, else HIGH. */
-  channel_level(pin_of(index), level ? (EPD_LED_INVERTED ? 0 : 1) : (EPD_LED_INVERTED ? 1 : 0));
-  printf("LED probe pin index %u level %u\n", index, level ? 1 : 0);
-}
-#endif
 
 #else /* !EPD_HAS_LED */
 
@@ -347,11 +338,5 @@ void led_set_pattern(const uint8_t p[12]) {
 
 void led_stop(void) {}
 
-#if LED_PROBE
-void led_probe_drive(uint8_t index, uint8_t level) {
-  (void)index;
-  (void)level;
-}
-#endif
 
 #endif /* EPD_HAS_LED */

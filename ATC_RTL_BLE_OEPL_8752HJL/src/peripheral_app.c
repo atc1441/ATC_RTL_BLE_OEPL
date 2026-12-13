@@ -1,4 +1,3 @@
-/* REVIEW NEEDED */
 /*============================================================================*
  *                              Header Files
  *============================================================================*/
@@ -31,6 +30,11 @@
 #include "mac_edit.h"
 #include "panel_config.h"
 #include "platform_utils.h"
+#include "nfc.h"
+#include "led.h"
+#include "app_flags.h"
+#include <dlps.h>
+#include <rtl876x_aon_wdg.h>
 
 
 /* ---- Async EPD refresh --------------------------------------------------- */
@@ -286,12 +290,26 @@ static void idle_watch_stop(void)
 static uint8_t reboot_state = REBOOT_IDLE;
 static void *reboot_timer = NULL;
 
+/* The same hang-up sequence ends a deep sleep request: 1 when the last step
+ * is deepsleep_start() instead of a reset. See deepsleep_request(). */
+static uint8_t sleep_after_hangup = 0;
+static void deepsleep_start(void);
+
 static void reboot_now(void)
 {
     printf("REBOOT: resetting\n");
     /* Clean and immediate restart, the same call the MAC change and the
      * firmware update use. Does not return. */
     WDG_SystemReset(RESET_ALL, UPPER_CMD_RESET);
+}
+
+/* Last step of the hang-up sequence: reset, or go to deep sleep. */
+static void hangup_finish(void)
+{
+    if (sleep_after_hangup)
+        deepsleep_start();
+    else
+        reboot_now();
 }
 
 /* Last resort: the client is not letting go, so end the link from here. The
@@ -302,8 +320,8 @@ static void reboot_hang_up(void)
     os_timer_restart(&reboot_timer, REBOOT_LINK_TIMEOUT_MS);
     if (le_disconnect(0) != GAP_CAUSE_SUCCESS)
     {
-        printf("REBOOT: no disconnect possible, resetting anyway\n");
-        reboot_now();
+        printf("REBOOT: no disconnect possible, going on anyway\n");
+        hangup_finish();
     }
     else
     {
@@ -330,8 +348,8 @@ static void reboot_timer_cb(void *arg)
         break;
 
     default:
-        printf("REBOOT: link did not go down, resetting anyway\n");
-        reboot_now();
+        printf("REBOOT: link did not go down, going on anyway\n");
+        hangup_finish();
         break;
     }
 }
@@ -346,19 +364,26 @@ static void reboot_notify_sent(void)
     os_timer_restart(&reboot_timer, REBOOT_PEER_TIMEOUT_MS);
 }
 
-void reboot_request(void)
+/* Starts the hang-up sequence on an open connection. */
+static void hangup_request(void)
 {
-    if (gap_conn_state != GAP_CONN_STATE_CONNECTED)
-    {
-        reboot_now();           /* nothing to say goodbye to */
-        return;
-    }
     if (reboot_timer == NULL)
         os_timer_create(&reboot_timer, "reboot", 0, REBOOT_ACK_TIMEOUT_MS, false,
                         reboot_timer_cb);
     reboot_state = REBOOT_WAIT_ACK;
     os_timer_restart(&reboot_timer, REBOOT_ACK_TIMEOUT_MS);
     printf("REBOOT: waiting for the ACK to go out\n");
+}
+
+void reboot_request(void)
+{
+    sleep_after_hangup = 0;     /* a reset overrides a pending deep sleep */
+    if (gap_conn_state != GAP_CONN_STATE_CONNECTED)
+    {
+        reboot_now();           /* nothing to say goodbye to */
+        return;
+    }
+    hangup_request();
 }
 /* -------------------------------------------------------------------------- */
 
@@ -410,8 +435,11 @@ uint16_t get_capabilities(void)
                          | CAPABILITY_ADV_EXTENDED;
     if (settings.led_pinout != NULL)
         temp_capa |= CAPABILITY_HAS_LED;
+    /* Wake only: the firmware cannot write the NFC chip (no I2C, no
+     * pull-ups on the board), so it does not claim CAPABILITY_HAS_NFC,
+     * which tells the AP it may send NFC content (DATATYPE_NFC_*). */
     if (settings.nfc_pinout != NULL)
-        temp_capa |= CAPABILITY_HAS_NFC | CAPABILITY_NFC_WAKE;
+        temp_capa |= CAPABILITY_NFC_WAKE;
     return temp_capa;
 }
 
@@ -422,8 +450,215 @@ bool app_send_custom_notification(uint8_t conn_id, uint8_t *p_data, uint16_t len
 
 /* ---- advertised wake-up reason ------------------------------------------- */
 /* See the description of the byte in peripheral_app.h. */
-#define WAKE_ADV_NONE       0   /* nothing pending */
-#define WAKE_ADV_REBOOT     8   /* the tag started up */
+
+/* 0.625 ms units. 3200 = 2 s, the interval set in app_le_gap_init().
+ * 160 = 100 ms, long enough for a gateway to notice a tag that just woke. */
+#define ADV_INTERVAL_NORMAL 3200
+#define ADV_INTERVAL_FAST   160
+#define ADV_BURST_MS        10000
+
+static uint16_t desired_adv_interval = ADV_INTERVAL_NORMAL;
+static uint8_t adv_reconfig_pending = 0;
+static void *adv_burst_timer = NULL;
+static uint16_t last_battery_mv = 0;
+
+static void adv_apply_interval(void)
+{
+    le_adv_set_param(GAP_PARAM_ADV_INTERVAL_MIN, sizeof(desired_adv_interval),
+                     &desired_adv_interval);
+    le_adv_set_param(GAP_PARAM_ADV_INTERVAL_MAX, sizeof(desired_adv_interval),
+                     &desired_adv_interval);
+}
+
+/* Stop advertising if it is running. The idle event applies the new interval
+ * and starts it again. A connected tag is not advertising; the disconnect
+ * path applies the interval before it starts advertising. */
+static void adv_reconfig_now_or_on_idle(void)
+{
+    if (deepsleep_active())
+        return;                 /* advertising stays off until the reset */
+    adv_reconfig_pending = 1;
+    if (gap_conn_state == GAP_CONN_STATE_CONNECTED)
+        return;
+    if (gap_dev_state.gap_adv_state == GAP_ADV_STATE_ADVERTISING)
+    {
+        le_adv_stop();
+        return;
+    }
+    adv_apply_interval();
+    set_adv_data(last_battery_mv);
+    adv_reconfig_pending = 0;
+    if (gap_dev_state.gap_adv_state == GAP_ADV_STATE_IDLE)
+        le_adv_start();
+}
+
+static void adv_burst_timer_cb(void *arg)
+{
+    T_IO_MSG msg;
+    (void)arg;
+    msg.type = IO_MSG_TYPE_ADV_BURST_END;
+    msg.subtype = 0;
+    msg.u.param = 0;
+    app_send_msg_to_apptask(&msg);
+}
+
+void adv_burst_start(void)
+{
+    desired_adv_interval = ADV_INTERVAL_FAST;
+    if (adv_burst_timer == NULL)
+        os_timer_create(&adv_burst_timer, "adv_burst", 0, ADV_BURST_MS, false,
+                        adv_burst_timer_cb);
+    if (adv_burst_timer != NULL)
+        os_timer_restart(&adv_burst_timer, ADV_BURST_MS);
+    printf("NFC: adv interval %u for %u ms\n", ADV_INTERVAL_FAST, ADV_BURST_MS);
+    adv_reconfig_now_or_on_idle();
+}
+
+static void adv_burst_end(void)
+{
+    desired_adv_interval = ADV_INTERVAL_NORMAL;
+    printf("NFC: adv interval back to %u\n", ADV_INTERVAL_NORMAL);
+    adv_reconfig_now_or_on_idle();
+}
+
+/* ---- Deep sleep (BLE_CMD_DEEPSLEEP) ---------------------------------------
+ * What the OEPL tag firmware does with CMD_DO_DEEPSLEEP, on this chip: draw
+ * a screen that says so, then stop until woken. Here the screen is the boot
+ * screen information marked DEEP SLEEP, and the stop is the RTL8752 power-down
+ * mode: BLE off, RAM lost, only a pad can wake it, and waking from it is a
+ * restart. The NFC field detect pad is armed by io_dlps_enter_cb() as for
+ * DLPS, so a phone tap brings the tag back up with its boot screen, exactly
+ * like a power cycle.
+ *
+ *   request -> [hang-up, as for a reboot] -> stop advertising
+ *           -> wait for a refresh in progress (DS_WAIT_EPD)
+ *           -> draw the sleep screen (DS_DRAWING) -> power down (DS_DOWN)
+ *
+ * Each wait has a timeout so a panel that never releases BUSY cannot keep
+ * the tag awake with BLE off. */
+#define DS_IDLE     0
+#define DS_WAIT_EPD 1
+#define DS_DRAWING  2
+#define DS_DOWN     3
+#define DS_EPD_TIMEOUT_TICKS 300    /* epd_poll_timer ticks of 200 ms: 60 s */
+
+static uint8_t ds_state = DS_IDLE;
+
+uint8_t deepsleep_active(void)
+{
+    return ds_state != DS_IDLE;
+}
+
+#if EPD_HAS_DEEPSLEEP
+static uint16_t ds_ticks = 0;
+
+static void deepsleep_draw(void)
+{
+    ds_state = DS_DRAWING;
+    ds_ticks = 0;
+    printf("SLEEP: drawing the sleep screen\n");
+    boot_screen_draw_sleep(g_ble_rand_addr, battery_measure_mv());
+    os_timer_start(&epd_poll_timer);
+}
+
+static void deepsleep_power_down(void)
+{
+    ds_state = DS_DOWN;
+    os_timer_stop(&epd_poll_timer);
+    /* An LED pattern holds the chip active; stopping it hands the power
+     * mode back before it is set below. */
+    led_stop();
+    /* The AON watchdog would otherwise restart the tag 30 s from now. */
+    aon_wdg_disable();
+#if F_BT_DLPS_EN
+    printf("SLEEP: powering down\n");
+    lps_mode_set(PLATFORM_POWERDOWN);
+#else
+    printf("SLEEP: no low power in this build, staying up with BLE off\n");
+#endif
+}
+
+/* Called on every epd_poll_timer tick while a deep sleep is in progress.
+ * done: no refresh is running any more. */
+static void deepsleep_epd_poll(bool done)
+{
+    bool timeout = (++ds_ticks >= DS_EPD_TIMEOUT_TICKS);
+
+    if (!done && !timeout)
+        return;
+    if (timeout)
+        printf("SLEEP: panel still busy, going on anyway\n");
+    if (ds_state == DS_WAIT_EPD)
+        deepsleep_draw();
+    else if (ds_state == DS_DRAWING)
+        deepsleep_power_down();
+}
+#endif
+
+static void deepsleep_start(void)
+{
+#if EPD_HAS_DEEPSLEEP
+    reboot_state = REBOOT_IDLE;
+    sleep_after_hangup = 0;
+    if (reboot_timer != NULL)
+        os_timer_stop(&reboot_timer);
+    if (adv_burst_timer != NULL)
+        os_timer_stop(&adv_burst_timer);
+    adv_reconfig_pending = 0;
+    ds_ticks = 0;
+    ds_state = DS_WAIT_EPD;     /* before le_adv_stop: nothing restarts it */
+    if (gap_dev_state.gap_adv_state != GAP_ADV_STATE_IDLE)
+        le_adv_stop();
+    led_stop();
+    printf("SLEEP: BLE off\n");
+
+    if (g_epd_refreshing)
+    {
+        /* An image is still being drawn; the sleep screen follows it. */
+        os_timer_start(&epd_poll_timer);
+        return;
+    }
+    deepsleep_draw();
+#endif
+}
+
+void deepsleep_request(void)
+{
+#if EPD_HAS_DEEPSLEEP
+    if (ds_state != DS_IDLE)
+        return;
+    sleep_after_hangup = 1;
+    if (gap_conn_state != GAP_CONN_STATE_CONNECTED)
+    {
+        deepsleep_start();
+        return;
+    }
+    /* Same goodbye as a reboot: the ACK goes out, the client hangs up, and
+     * only then does the tag stop answering. */
+    hangup_request();
+#else
+    printf("SLEEP: not on this panel, command only acknowledged\n");
+#endif
+}
+
+uint8_t deepsleep_nfc_tap(void)
+{
+    switch (ds_state)
+    {
+    case DS_IDLE:
+        return 0;
+    case DS_DOWN:
+        /* Tapped between the request to power down and the chip actually
+         * doing it: what the screen promises is a wake-up, so restart. */
+        printf("SLEEP: NFC tap, waking up\n");
+        reboot_now();
+        return 1;
+    default:
+        /* Still drawing the sleep screen: let it finish. */
+        return 1;
+    }
+}
+/* -------------------------------------------------------------------------- */
 
 /* A fresh start is an event in itself, so this is the state after every
  * reset: the C startup puts these back here, which is exactly right - the
@@ -433,14 +668,18 @@ bool app_send_custom_notification(uint8_t conn_id, uint8_t *p_data, uint16_t len
 static uint8_t wake_adv_code = WAKE_ADV_REBOOT;
 static uint8_t wake_adv_counter = 0;
 
-/* Last value that went into the advertisement, so the payload can be rebuilt
- * from anywhere without measuring the battery again in the middle of a BLE
- * exchange. */
-static uint16_t last_battery_mv = 0;
-
 uint8_t wake_reason_adv_byte(void)
 {
     return (uint8_t)((wake_adv_counter << 4) | wake_adv_code);
+}
+
+void wake_reason_set(uint8_t code)
+{
+    wake_adv_counter = (uint8_t)((wake_adv_counter + 1u) & 0x0Fu);
+    if (wake_adv_counter == 0)
+        wake_adv_counter = 1;
+    wake_adv_code = (uint8_t)(code & 0x0Fu);
+    adv_refresh();
 }
 
 void wake_reason_served(void)
@@ -577,7 +816,9 @@ void app_handle_io_msg(T_IO_MSG io_msg)
         break;
 
     case IO_MSG_TYPE_EPD_POLL:
-        if (g_epd_refreshing && epd_refresh_done())
+    {
+        bool done = g_epd_refreshing && epd_refresh_done();
+        if (done)
         {
             os_timer_stop(&epd_poll_timer);
             /* The panel has finished drawing, so what the advertisement says
@@ -588,11 +829,25 @@ void app_handle_io_msg(T_IO_MSG io_msg)
              * decide the tag is not showing its content and send it again. */
             adv_refresh();
         }
+#if EPD_HAS_DEEPSLEEP
+        if (ds_state == DS_WAIT_EPD || ds_state == DS_DRAWING)
+            deepsleep_epd_poll(done || !g_epd_refreshing);
+#endif
         break;
+    }
 
     case IO_MSG_TYPE_LOG_PUSH:
         log_stream_push();
         break;
+
+    case IO_MSG_TYPE_NFC_WAKE:
+        nfc_handle_wake();
+        break;
+
+    case IO_MSG_TYPE_ADV_BURST_END:
+        adv_burst_end();
+        break;
+
 
     case IO_MSG_TYPE_OTA_APPLY:
         /* Stop advertising and EPD poll timer before overwriting flash. */
@@ -645,6 +900,18 @@ void app_handle_dev_state_evt(T_GAP_DEV_STATE new_state, uint16_t cause)
     {
         if (new_state.gap_adv_state == GAP_ADV_STATE_IDLE)
         {
+            /* A connection also stops advertising. Do not start it again
+             * here; the disconnect path does that, and applies a pending
+             * interval first. */
+            if (adv_reconfig_pending &&
+                gap_conn_state != GAP_CONN_STATE_CONNECTED &&
+                new_state.gap_adv_sub_state != GAP_ADV_TO_IDLE_CAUSE_CONN)
+            {
+                adv_apply_interval();
+                set_adv_data(last_battery_mv);
+                adv_reconfig_pending = 0;
+                le_adv_start();
+            }
             if (new_state.gap_adv_sub_state == GAP_ADV_TO_IDLE_CAUSE_CONN)
             {
                 APP_PRINT_INFO0("GAP adv stoped: because connection created");
@@ -697,8 +964,17 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
          * the client hung up after reading its ACK - the normal case - or
          * because reboot_hang_up() ended it here. Does not return. */
         if (reboot_state != REBOOT_IDLE)
-            reboot_now();
+        {
+            hangup_finish();
+            break;              /* deep sleep: do not advertise again */
+        }
 
+        if (adv_reconfig_pending)
+        {
+            adv_apply_interval();
+            set_adv_data(last_battery_mv);
+            adv_reconfig_pending = 0;
+        }
         le_adv_start();
     }
     break;

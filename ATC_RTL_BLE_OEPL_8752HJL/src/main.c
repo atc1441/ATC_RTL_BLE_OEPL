@@ -1,4 +1,3 @@
-/* REVIEW NEEDED */
 #include <os_sched.h>
 #include <platform_utils.h>
 #include <string.h>
@@ -29,6 +28,7 @@
 #include "battery.h"
 #include "drawing.h"
 #include "led.h"
+#include "nfc.h"
 #include <rtl876x_aon_wdg.h>
 
 /*============================================================================*
@@ -115,57 +115,8 @@ void app_le_profile_init(void) {
   server_register_app_cb(app_profile_callback);
 }
 
-/* --------------------------------------------------------------------------
- * nfc_board_init — pad + GPIO setup for the NFC IC (software I2C).
- *
- * SDA and SCL are open-drain.  External pull-ups on the PCB are required.
- * Both lines are configured as inputs here (released / HIGH via pull-up).
- * The software I2C driver will toggle direction to drive LOW.
- *
- * NFC_FIELD_PIN (P5_2, pad 38) is in the AON GPIO domain and requires a
- * separate AON GPIO API — not configured here yet.
- * -------------------------------------------------------------------------- */
-void nfc_board_init(void) {
-  /* --- Pad configuration ------------------------------------------------ */
-  Pad_Config(NFC_PWR_PIN, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_NONE, PAD_OUT_ENABLE,
-             PAD_OUT_LOW);
-  Pad_Config(NFC_SDA_PIN, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_NONE, PAD_OUT_DISABLE,
-             PAD_OUT_LOW);
-  Pad_Config(NFC_SCL_PIN, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_NONE, PAD_OUT_DISABLE,
-             PAD_OUT_LOW);
-
-  /* --- Pinmux to GPIO --------------------------------------------------- */
-  Pinmux_Config(NFC_PWR_PIN, DWGPIO);
-  Pinmux_Config(NFC_SDA_PIN, DWGPIO);
-  Pinmux_Config(NFC_SCL_PIN, DWGPIO);
-
-  /* --- GPIO direction --------------------------------------------------- */
-  GPIO_InitTypeDef g;
-  GPIO_StructInit(&g);
-
-  /* NFC_PWR output */
-  g.GPIO_Pin = GPIO_GetPin(NFC_PWR_PIN);
-  g.GPIO_Mode = GPIO_Mode_OUT;
-  GPIO_Init(&g);
-  GPIO_ResetBits(GPIO_GetPin(NFC_PWR_PIN)); /* power off */
-
-  /* SDA + SCL as inputs (open-drain idle state) */
-  g.GPIO_Pin = GPIO_GetPin(NFC_SDA_PIN) | GPIO_GetPin(NFC_SCL_PIN);
-  g.GPIO_Mode = GPIO_Mode_IN;
-  GPIO_Init(&g);
-
-  /* NFC_FIELD_PIN (P5_2 / AON GPIO) — TODO: configure via AON GPIO API */
-  Pinmux_Config(NFC_PWR_PIN, IDLE_MODE);
-  Pinmux_Config(NFC_SDA_PIN, IDLE_MODE);
-  Pinmux_Config(NFC_SCL_PIN, IDLE_MODE);
-
-  Pinmux_Deinit(NFC_PWR_PIN);
-  Pinmux_Deinit(NFC_SDA_PIN);
-  Pinmux_Deinit(NFC_SCL_PIN);
-}
-
 void board_init(void) {
-  // nfc_board_init();
+  /* NFC pads are set up in nfc_init() (src/nfc.c). */
   uart_print_init();
 }
 
@@ -177,9 +128,10 @@ void board_init(void) {
 void driver_init(void) {
   uart_printf("driver_init: start\n");
   /* LED pads are latched in PAD_SW_MODE (active low, idle HIGH) so deep
-   * sleep does not float them. See models/led-solum.md. */
-  led_init();
-  FLASH_Init();
+   * sleep does not float them. See src/led.c. */
+    led_init();
+    nfc_init();
+    FLASH_Init();
   uart_printf("driver_init: flash ready\n");
 #if FLASH_SELFTEST_EN
   if (!flash_selftest()) {
@@ -223,6 +175,8 @@ void io_dlps_enter_cb(void) {
     Pad_ControlSelectValue(EPD_DC_PIN, PAD_SW_MODE);
     Pad_ControlSelectValue(EPD_BS_PIN, PAD_SW_MODE);
   }
+
+  nfc_dlps_enter();
 }
 
 void io_dlps_exit_cb(void) {
@@ -249,6 +203,8 @@ void io_dlps_exit_cb(void) {
     Pad_ControlSelectValue(EPD_DC_PIN, PAD_PINMUX_MODE);
     Pad_ControlSelectValue(EPD_BS_PIN, PAD_PINMUX_MODE);
   }
+
+  nfc_dlps_exit();
 }
 
 void pwr_mgr_init(void) {

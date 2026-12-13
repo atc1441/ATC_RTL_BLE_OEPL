@@ -31,22 +31,20 @@ extern "C" {
 #define EPD_MOSI_PIN    P0_6    /* GPIO6  — SPI MOSI                       */
 
 /*******************************************************
-*                 NFC — Software I2C
+*                 NFC
 *
-*  SDA/SCL are open-drain; provide external pull-ups.
-*  NFC_PWR enables the NFC IC power rail (HIGH = on).
-*  NFC_FIELD is an input that signals an RF field present.
-*
-*  NOTE: NFC_FIELD_PIN = P5_2 (pad index 38) is in the
-*  AON (Always-On) GPIO domain.  It cannot be configured
-*  with the standard GPIO_Init / GPIO_GetPin API.
-*  AON GPIO configuration will be added when the NFC
-*  driver is implemented.
+*  The NFC chip runs from the phone's RF field and drives
+*  NFC_FIELD high while the field is there. The firmware
+*  leaves NFC_PWR floating: driven low it grounds the
+*  chip supply and NFC_FIELD never moves; driven high the
+*  chip draws current all the time. SDA/SCL have no
+*  pull-up on the board and are not used.
+*  See src/nfc.c.
 *******************************************************/
-#define NFC_PWR_PIN     P5_1    /* GPIO18 — Power enable: HIGH = on        */
-#define NFC_SDA_PIN     P2_3    /* GPIO20 — I2C SDA (open-drain)           */
-#define NFC_SCL_PIN     P2_4    /* GPIO21 — I2C SCL (open-drain)           */
-#define NFC_FIELD_PIN   P2_2    /* pad 38  — RF field detect (AON GPIO)    */
+#define NFC_PWR_PIN     P5_1    /* pad 37, GPIO11: NFC supply, left floating */
+#define NFC_SDA_PIN     P2_3    /* pad 19: I2C SDA (unused)                  */
+#define NFC_SCL_PIN     P2_4    /* pad 20: I2C SCL (unused)                  */
+#define NFC_FIELD_PIN   P2_2    /* pad 18: field detect, high = field        */
 
 /*******************************************************
 *                 External SPI Flash — Bit-bang

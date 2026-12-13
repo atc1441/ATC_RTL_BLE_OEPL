@@ -121,6 +121,11 @@ static const uint8_t font8[95][8] = {
 #define V_HEIGHT EPD_NATIVE_W
 #endif
 
+/* A line that starts with this character is drawn twice as wide and bold:
+ * 16 px a character instead of 8, same height. The marker itself is not
+ * drawn. */
+#define LINE_BIG '\x01'
+
 static bool is_pixel_black(int vx, int vy, const char *const *lines, int n_lines, int ly_start)
 {
     int rel_vy = vy - ly_start;
@@ -131,14 +136,22 @@ static bool is_pixel_black(int vx, int vy, const char *const *lines, int n_lines
     int fr = (rel_vy % CHAR_H) / 2;
     if (line >= 0 && line < n_lines && fr < 8)
     {
-        int char_idx = vx / 8;
-        int font_bit = (vx % 8);
-        if (char_idx >= 0 && char_idx < (int)strlen(lines[line]))
+        const char *text = lines[line];
+        int big = (text[0] == LINE_BIG);
+        if (big)
+            text++;
+        int char_idx = big ? vx / 16 : vx / 8;
+        int font_bit = big ? (vx % 16) / 2 : (vx % 8);
+        if (char_idx >= 0 && char_idx < (int)strlen(text))
         {
-            uint8_t c = (uint8_t)lines[line][char_idx];
+            uint8_t c = (uint8_t)text[char_idx];
             if (c >= 0x20 && c <= 0x7E)
             {
-                return (font8[c - 0x20][fr] & (1 << font_bit)) != 0;
+                uint8_t row = font8[c - 0x20][fr];
+                /* Bold: each stroke also covers the next pixel column. */
+                if (big)
+                    row |= (uint8_t)(row << 1);
+                return (row & (1 << font_bit)) != 0;
             }
         }
     }
@@ -214,49 +227,60 @@ static void render_lines_direct(const char *const *lines, int n_lines)
 #define render_lines render_lines_rotated
 #endif
 
-void boot_screen_draw(const uint8_t *ble_addr_6, uint16_t battery_mv)
+/* Info lines shared by the boot screen and the deep sleep screen. Writes
+ * name, MAC, battery and version into ln[0..3]. */
+static void info_lines(char ln[][80], const uint8_t *ble_addr_6, uint16_t battery_mv)
 {
-    char ln[6][80];
-    snprintf(ln[0], sizeof(ln[0]), " OpenEpaperLink RTL8752HJL");
-    snprintf(ln[1], sizeof(ln[1]), " BLE Name: RTL_%02X%02X%02X",
+    snprintf(ln[0], 80, " BLE Name: RTL_%02X%02X%02X",
              ble_addr_6[2], ble_addr_6[1], ble_addr_6[0]);
-    snprintf(ln[2], sizeof(ln[2]), " MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+    snprintf(ln[1], 80, " MAC: %02X:%02X:%02X:%02X:%02X:%02X",
              ble_addr_6[5], ble_addr_6[4], ble_addr_6[3],
              ble_addr_6[2], ble_addr_6[1], ble_addr_6[0]);
-    snprintf(ln[3], sizeof(ln[3]), " BAT: %u mV", battery_mv);
-    snprintf(ln[4], sizeof(ln[4]), " FW:  v%04X", (unsigned)FIRMWARE_VERSION);
-    snprintf(ln[5], sizeof(ln[5]), " ATC1441 Compiled on: " __DATE__ " " __TIME__);
+    snprintf(ln[2], 80, " BAT: %u mV", battery_mv);
+    snprintf(ln[3], 80, " FW:  v%04X", (unsigned)FIRMWARE_VERSION);
+}
 
-    const char *ptrs[6] = {ln[0], ln[1], ln[2], ln[3], ln[4], ln[5]};
-
+static void draw_and_refresh(const char *const *lines, int n_lines, const char *what)
+{
     /* The tag's own screen replaces whatever image was on the panel, so the
      * advertisement stops claiming one. This is how a restart becomes visible
      * to a receiver that only scans. */
     shown_image_clear();
     epd_board_init();
     epd_init();
-    render_lines(ptrs, 6);
+    render_lines(lines, n_lines);
 
-    printf("BOOT refresh triggered\n");
+    printf("%s refresh triggered\n", what);
     epd_cmd(0x04);
     epd_wait_busy();
     g_epd_refreshing = true;
     epd_write(0x12, 1, 0x00);
 }
 
+void boot_screen_draw(const uint8_t *ble_addr_6, uint16_t battery_mv)
+{
+    char ln[6][80];
+    snprintf(ln[0], sizeof(ln[0]), " OpenEpaperLink RTL8752HJL");
+    info_lines(&ln[1], ble_addr_6, battery_mv);
+    snprintf(ln[5], sizeof(ln[5]), " ATC1441 Compiled on: " __DATE__ " " __TIME__);
+
+    const char *ptrs[6] = {ln[0], ln[1], ln[2], ln[3], ln[4], ln[5]};
+    draw_and_refresh(ptrs, 6, "BOOT");
+}
+
+void boot_screen_draw_sleep(const uint8_t *ble_addr_6, uint16_t battery_mv)
+{
+    /* Same information as the boot screen, with "Sleeping" at the bottom. */
+    char ln[6][80];
+    snprintf(ln[0], sizeof(ln[0]), " OpenEpaperLink RTL8752HJL");
+    info_lines(&ln[1], ble_addr_6, battery_mv);
+    snprintf(ln[5], sizeof(ln[5]), "%c Sleeping", LINE_BIG);
+
+    const char *ptrs[6] = {ln[0], ln[1], ln[2], ln[3], ln[4], ln[5]};
+    draw_and_refresh(ptrs, 6, "SLEEP");
+}
+
 void boot_screen_show_error(const char *const *lines, uint8_t n_lines)
 {
-    /* The tag's own screen replaces whatever image was on the panel, so the
-     * advertisement stops claiming one. This is how a restart becomes visible
-     * to a receiver that only scans. */
-    shown_image_clear();
-    epd_board_init();
-    epd_init();
-    render_lines(lines, (int)n_lines);
-
-    printf("EPD_ERR refresh triggered\n");
-    epd_cmd(0x04);
-    epd_wait_busy();
-    g_epd_refreshing = true;
-    epd_write(0x12, 1, 0x00);
+    draw_and_refresh(lines, (int)n_lines, "EPD_ERR");
 }

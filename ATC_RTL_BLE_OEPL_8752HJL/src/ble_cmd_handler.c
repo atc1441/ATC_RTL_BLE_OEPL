@@ -1,4 +1,3 @@
-/* REVIEW NEEDED */
 #include <string.h>
 #include <stdio.h>
 #include "ble_cmd_handler.h"
@@ -436,15 +435,6 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload) {
 
   case BLE_CMD_LED:
     printf("CMD LED arg=0x%02X\n", len > 0 ? payload[0] : 0);
-#if LED_PROBE
-    /* Temporary hardware probe: 3 bytes [index, level, 0].
-     * index 0/1/2 = R/G/B, level 0 = LOW, else HIGH. */
-    if (len >= 3 && payload[2] == 0) {
-      led_probe_drive(payload[0], payload[1]);
-      ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
-      break;
-    }
-#endif
     if (len > 0 && payload[0] == 0)
       led_stop();
     else {
@@ -588,6 +578,9 @@ int zb_ble_hci_cmd_handler(uint16_t cmdId, uint16_t len, uint8_t *payload) {
   case BLE_CMD_DEEPSLEEP:
     printf("CMD DEEPSLEEP\n");
     ble_send_notify(BLE_CMD_ACK_CMD, NULL, 0);
+    /* Like BLE_CMD_REBOOT: waits for the ACK and for the client to hang
+     * up, then draws the sleep screen and powers down */
+    deepsleep_request();
     break;
   }
 

@@ -214,8 +214,8 @@ void set_adv_data(uint16_t battery_mv);
  *   2  GPIO                 6  button 3      10  watchdog reset
  *   3  NFC                  7  failed firmware update
  *
- * This firmware reports a restart (code 8) and nothing else: it has no
- * buttons and no NFC, and a restart is what a receiver needs to know about,
+ * This firmware reports a restart (code 8) and an NFC field detect (code 3).
+ * It has no buttons. A restart is what a receiver needs to know about,
  * because the tag draws its own status screen over whatever image was on the
  * panel. Code 8 rather than code 1 is deliberate - a receiver treats 8 as a
  * state worth acting on even for a tag it is seeing for the first time, which
@@ -228,10 +228,17 @@ void set_adv_data(uint16_t battery_mv);
  * The counter is what makes an event readable without a connection - a
  * receiver keeps the last byte per tag and acts when it changes, so the same
  * event is handled once however many advertisements carry it. It stays 0
- * here: a restart clears it, and a restart is the only event this firmware
- * reports. An event that happens while running would increment it. */
+ * here on boot. An NFC field detect increments it, so two taps in a row
+ * are not the same advertisement byte. */
 uint8_t wake_reason_adv_byte(void);
 void wake_reason_served(void);
+
+/* code is the low nibble (WAKE_ADV_NFC or WAKE_ADV_REBOOT). The high nibble
+ * counts events since the last time a client served the tag. */
+void wake_reason_set(uint8_t code);
+
+/* Advertise at 100 ms for 10 s, then return to the normal 2 s interval. */
+void adv_burst_start(void);
 
 /* Rebuilds the advertisement payload from the current state, reusing the last
  * battery reading instead of measuring again.
@@ -249,6 +256,19 @@ void adv_refresh(void);
  * a link loss; the reset follows once the link is down. Returns in that case,
  * and does not return when there is no connection to close. */
 void reboot_request(void);
+
+/* BLE_CMD_DEEPSLEEP. On panels with EPD_HAS_DEEPSLEEP (Solum 2.8 and 7.5):
+ * the same hang-up as reboot_request(), then the info screen marked DEEP
+ * SLEEP, then power-down; an NFC tap or a reset brings the tag back with its
+ * boot screen. Elsewhere it does nothing. Returns right away. */
+void deepsleep_request(void);
+
+/* Non-zero from the moment the tag starts going to sleep. */
+uint8_t deepsleep_active(void);
+
+/* For nfc_handle_wake(): non-zero when a deep sleep in progress has taken
+ * care of the tap, which then must not restart advertising. */
+uint8_t deepsleep_nfc_tap(void);
 
 /* Resets the idle timer of an open connection: called for everything that
  * arrives from the central, so a connection that is being used is never cut.
@@ -272,6 +292,12 @@ void ble_addr_early_init(void);
 #define IO_MSG_TYPE_EPD_POLL  0x21u  /* periodic BUSY-pin check after refresh    */
 #define IO_MSG_TYPE_OTA_APPLY 0x22u  /* apply staged firmware; u.param = fw_size */
 #define IO_MSG_TYPE_LOG_PUSH  0x23u  /* send waiting log text to the client    */
+#define IO_MSG_TYPE_NFC_WAKE  0x24u  /* NFC field detect; posted from System_Handler */
+#define IO_MSG_TYPE_ADV_BURST_END 0x25u /* fast advertising window elapsed */
+
+#define WAKE_ADV_NONE   0
+#define WAKE_ADV_NFC    3
+#define WAKE_ADV_REBOOT 8
 
 /**
  * @brief    All the application messages are pre-handled in this function
