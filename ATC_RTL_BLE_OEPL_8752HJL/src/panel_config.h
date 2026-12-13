@@ -1,3 +1,4 @@
+/* REVIEW NEEDED */
 #ifndef PANEL_CONFIG_H
 #define PANEL_CONFIG_H
 
@@ -29,6 +30,12 @@
 #define EPD_BOOT_DIRECT 0
 #define EPD_BOOT_FLIP 0
 #define EPD_ROTATE_IMG 0
+/* No LED on this build: do not advertise CAPABILITY_HAS_LED. */
+#define EPD_HAS_LED 0
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 0
 
 #elif defined(PANEL_FPC7909)
 
@@ -42,6 +49,13 @@
 #define EPD_BOOT_DIRECT 1
 #define EPD_BOOT_FLIP 0
 #define EPD_ROTATE_IMG 0
+/* Pins from config/board.h. Active low: the old idle state was a pull-up,
+ * which held the pad HIGH and the LED off. */
+#define EPD_HAS_LED 1
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 1
 
 #elif defined(PANEL_HINK_E0276A01)
 
@@ -55,6 +69,13 @@
 #define EPD_BOOT_DIRECT 0
 #define EPD_BOOT_FLIP 1
 #define EPD_ROTATE_IMG 1
+/* Pins from config/board.h. Active low: the old idle state was a pull-up,
+ * which held the pad HIGH and the LED off. */
+#define EPD_HAS_LED 1
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 1
 
 #else
 #error "Define PANEL_ELM35, PANEL_FPC7909 or PANEL_HINK_E0276A01"

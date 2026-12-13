@@ -88,6 +88,7 @@ $(SDK)/src/ble/profile/client/ancs_client.c \
 ../src/battery.c \
 ../src/boot_screen.c \
 ../src/ota.c \
+../src/led.c \
 ../src/mac_edit.c \
 ../src/zlib/uzlib.c \
 $(SDK)/src/mcu/peripheral/rtl876x_adc.c \

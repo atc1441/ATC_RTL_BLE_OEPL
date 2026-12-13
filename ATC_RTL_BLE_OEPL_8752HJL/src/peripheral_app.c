@@ -1,3 +1,4 @@
+/* REVIEW NEEDED */
 /*============================================================================*
  *                              Header Files
  *============================================================================*/
@@ -687,6 +688,10 @@ void app_handle_conn_state_evt(uint8_t conn_id, T_GAP_CONN_STATE new_state, uint
         idle_watch_stop();
         /* Never left running for whoever connects next. */
         log_stream_enable(0);
+        /* Do NOT stop a running LED pattern here: the OEPL gateway disconnects
+         * right after the ACK of BLE_CMD_SET_LED, so the pattern must keep
+         * running on its own until it finishes, mode=0 arrives, or LED_CAP_MS
+         * expires. */
 
         /* Last step of a reboot over BLE: the link is down, either because
          * the client hung up after reading its ACK - the normal case - or
