@@ -15,6 +15,9 @@
  * EPD_BOOT_FLIP      1: rotated boot text is turned by 180 degrees
  * EPD_ROTATE_IMG     1: uploaded image is rotated 90 degrees compared to
  *                    the controller RAM and must be buffered and rotated
+ * EPD_HAS_DEEPSLEEP  1: BLE_CMD_DEEPSLEEP draws the info screen marked
+ *                    DEEP SLEEP and powers the tag down (see deepsleep_request()
+ *                    in peripheral_app.c); 0: the command is only acknowledged
  */
 
 #if defined(PANEL_ELM35)
@@ -29,6 +32,18 @@
 #define EPD_BOOT_DIRECT 0
 #define EPD_BOOT_FLIP 0
 #define EPD_ROTATE_IMG 0
+/* No LED on this build: do not advertise CAPABILITY_HAS_LED. */
+#define EPD_HAS_LED 0
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 0
+#define EPD_HAS_NFC 0
+#define EPD_NFC_FD_PIN P2_2
+#define EPD_NFC_FD_POL PAD_WAKEUP_POL_HIGH
+#define EPD_NFC_FD_PULL PAD_PULL_DOWN
+
+#define EPD_HAS_DEEPSLEEP 0
 
 #elif defined(PANEL_FPC7909)
 
@@ -42,6 +57,18 @@
 #define EPD_BOOT_DIRECT 1
 #define EPD_BOOT_FLIP 0
 #define EPD_ROTATE_IMG 0
+/* Pins from config/board.h. Active low: the old idle state was a pull-up,
+ * which held the pad HIGH and the LED off. */
+#define EPD_HAS_LED 1
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 1
+#define EPD_HAS_NFC 1
+#define EPD_NFC_FD_PIN P2_2
+#define EPD_NFC_FD_POL PAD_WAKEUP_POL_HIGH
+#define EPD_NFC_FD_PULL PAD_PULL_DOWN
+#define EPD_HAS_DEEPSLEEP 1
 
 #elif defined(PANEL_HINK_E0276A01)
 
@@ -55,6 +82,16 @@
 #define EPD_BOOT_DIRECT 0
 #define EPD_BOOT_FLIP 1
 #define EPD_ROTATE_IMG 1
+#define EPD_HAS_LED 1
+#define EPD_LED_R_PIN P2_5
+#define EPD_LED_G_PIN P2_6
+#define EPD_LED_B_PIN P2_7
+#define EPD_LED_INVERTED 1
+#define EPD_HAS_NFC 1
+#define EPD_NFC_FD_PIN P2_2
+#define EPD_NFC_FD_POL PAD_WAKEUP_POL_HIGH
+#define EPD_NFC_FD_PULL PAD_PULL_DOWN
+#define EPD_HAS_DEEPSLEEP 1
 
 #else
 #error "Define PANEL_ELM35, PANEL_FPC7909 or PANEL_HINK_E0276A01"

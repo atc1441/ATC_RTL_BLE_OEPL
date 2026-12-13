@@ -88,6 +88,8 @@ $(SDK)/src/ble/profile/client/ancs_client.c \
 ../src/battery.c \
 ../src/boot_screen.c \
 ../src/ota.c \
+../src/led.c \
+../src/nfc.c \
 ../src/mac_edit.c \
 ../src/zlib/uzlib.c \
 $(SDK)/src/mcu/peripheral/rtl876x_adc.c \
@@ -332,3 +334,8 @@ clean:
 -include $(wildcard $(BUILD_DIR)/*.d)
 
 # *** EOF ***
+
+# boot_screen.c prints __DATE__ __TIME__: rebuild it every time, so the screen
+# shows when this binary was built.
+$(BUILD_DIR)/boot_screen.o: FORCE
+FORCE:
