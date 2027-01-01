@@ -79,6 +79,7 @@ OpenEPaperLink AP cannot handle longer firmware file names.
 | `ATC_OEPL_BLE_8752_HINK28.bin` | RTL8752HJL | BLE | **HINK-E0276A01 / EL028R8B4C** 2.8" BWRY, 128x296 | `0x6E` | `make PANEL=HINK` |
 | `ATC_OEPL_BLE_8762_EL058.bin` | RTL8762ESL | BLE | **EL058R2CRN** 5.85" BWR, 272x792 | `0x41` | `make` |
 | `ATC_OEPL_BLE_8762_EL097.bin` | RTL8762ESL | BLE | **EL097R2CRN** 9.7" BWR, 960x672 | `0x2E` | `make` |
+| `ATC_OEPL_BLE_8762_EL122.bin` | RTL8762ESL | BLE | **EL122R2CRN** 12.2" BWR, 960x768 | `0x2D` | `make` |
 | `ATC_OEPL_ZB_8752_ELM35.bin` ⚠️ | RTL8752HJL | 802.15.4 | **ELM35R2C4P** 3.5" BWRY, 224x480 | `0x53` | `make` |
 
 ⚠️ **Only** `ATC_OEPL_ZB_8752_ELM35.bin`, the 802.15.4 (`ZB`) variant, has a known
@@ -97,15 +98,15 @@ All projects share **one** version, defined in
 [`common/firmware_version.h`](common/firmware_version.h):
 
 ```c
-#define FIRMWARE_VERSION 0x0056
+#define FIRMWARE_VERSION 0x0057
 ```
 
 This single value is
 
 - reported to the OpenEPaperLink AP (BLE advertisement / 802.15.4 TagInfo),
-- shown on the boot/status screen of the tag as `FW: v0056`,
-- the GitHub release tag: `FIRMWARE_VERSION 0x0056` is published as release
-  **`v0056`**.
+- shown on the boot/status screen of the tag as `FW: v0057`,
+- the GitHub release tag: `FIRMWARE_VERSION 0x0057` is published as release
+  **`v0057`**.
 
 So the version of a release is exactly the version the tag reports to the AP.
 Bump that one define to make a new version, the CI build fails if a project
@@ -123,6 +124,7 @@ The repository contains separate projects for the supported chip and hardware va
 - `ATC_RTL_BLE_OEPL_8752HJL/`: BLE firmware for the RTL8752HJL chip.
 - `ATC_RTL_BLE_OEPL_8762ESL/`: BLE firmware for the RTL8762ESL chip.
 - `ATC_RTL_BLE_OEPL_8762ESL_97/`: BLE firmware for the EL097R2CRN 9.7" BWR tag based on RTL8762ESL.
+- `ATC_RTL_BLE_OEPL_8762ESL_122/`: BLE firmware for the EL122R2CRN 12.2" BWR tag based on RTL8762ESL (see its own [README](ATC_RTL_BLE_OEPL_8762ESL_122/README_EL122R2CRN.md)).
 - `common/`: shared across all projects, currently the firmware version (see above).
 - `ATC_RTL_ZB_OEPL_8752HJL/`: OEPL(802.15.4) firmware for the RTL8752HJL chip (see below). ⚠️ **Experimental, this project alone has a known stability bug** - it stops working after a few hours, see [Known issue](#zb-known-issue). The three BLE projects above are not affected.
 
@@ -185,6 +187,8 @@ Before you start, ensure the following tools are installed:
    cd ATC_RTL_BLE_OEPL_8762ESL/gcc
     # OR
     cd ATC_RTL_BLE_OEPL_8762ESL_97/gcc
+    # OR
+    cd ATC_RTL_BLE_OEPL_8762ESL_122/gcc
    # OR
    cd ATC_RTL_ZB_OEPL_8752HJL/gcc
    ```
